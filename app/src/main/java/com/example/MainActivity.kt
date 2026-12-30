@@ -1,0 +1,581 @@
+package com.example
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.ExtractorBrandEmblem
+import com.example.ui.components.OperationProgressDialog
+import com.example.ui.components.OperationResultDialog
+import com.example.ui.screens.ArchiveInspectorScreen
+import com.example.ui.screens.CreateArchiveScreen
+import com.example.ui.screens.FormatsScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ZipRarExtractorTheme
+import com.example.ui.viewmodel.AppTab
+import com.example.ui.viewmodel.ArchiveViewModel
+import com.example.ui.viewmodel.InspectorUiState
+import com.example.ui.viewmodel.UiEvent
+import com.example.util.FormatUtils
+import kotlinx.coroutines.launch
+
+private class OpenArchiveInitialUriContract : ActivityResultContract<Uri?, Uri?>() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            if (input != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, input)
+            }
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == Activity.RESULT_OK) intent?.data else null
+    }
+}
+
+private val DOWNLOADS_INITIAL_URI: Uri =
+    Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: ArchiveViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
+        setContent {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            ZipRarExtractorTheme(themeMode = uiState.themeMode) {
+                ZipRarExtractorApp(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val incomingUri: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (incomingUri != null) {
+            viewModel.openArchiveUri(incomingUri)
+        }
+    }
+}
+
+@Composable
+private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    // SAF Launchers (Zero-permission, Play Policy compliant)
+    val openArchiveLauncher = rememberLauncherForActivityResult(
+        contract = OpenArchiveInitialUriContract()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.openArchiveUri(uri)
+        }
+    }
+
+    val pickSourceFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addSourceUris(uris)
+        }
+    }
+
+    val pickMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addSourceUris(uris)
+        }
+    }
+
+    val pickSourceFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.addSourceFolder(uri)
+        }
+    }
+
+    val pickExtractDestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.extractToDestinationTree(uri)
+        }
+    }
+
+    val saveArchiveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(uiState.createState.selectedFormat.mimeType)
+    ) { uri ->
+        if (uri != null) {
+            viewModel.createArchiveToUri(uri)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.text)
+                is UiEvent.RequestExtractDestination -> pickExtractDestLauncher.launch(null)
+                is UiEvent.ShareFiles -> {
+                    val ok = FormatUtils.shareFiles(context, event.files, event.title)
+                    if (!ok) {
+                        snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app))
+                    }
+                }
+                is UiEvent.OpenFileWith -> {
+                    val ok = FormatUtils.openFileWith(context, event.file)
+                    if (!ok) {
+                        snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app))
+                    }
+                }
+            }
+        }
+    }
+
+    // Active Modal Dialogs
+    uiState.activeProgress?.let { progress ->
+        OperationProgressDialog(
+            progress = progress,
+            onCancel = viewModel::cancelActiveOperation
+        )
+    }
+
+    uiState.operationResult?.let { result ->
+        OperationResultDialog(
+            result = result,
+            onDismiss = viewModel::dismissResult,
+            onShare = {
+                val title = if (result.isExtraction) {
+                    context.getString(R.string.result_share_extracted)
+                } else {
+                    context.getString(R.string.result_share_archive)
+                }
+                val ok = FormatUtils.shareFiles(context, result.shareableFiles, title)
+                if (!ok) {
+                    viewModel.dismissResult()
+                }
+            }
+        )
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        if (uiState.inspectorState !is InspectorUiState.Closed) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                containerColor = MaterialTheme.colorScheme.background
+            ) { _ ->
+                ArchiveInspectorScreen(
+                    state = uiState.inspectorState,
+                    onBack = viewModel::closeInspector,
+                    onNavigateUpFolder = viewModel::navigateInspectorUp,
+                    onNavigateFolder = viewModel::navigateInspectorFolder,
+                    onSearchChange = viewModel::updateInspectorSearch,
+                    onFilterChange = viewModel::setInspectorFilter,
+                    onToggleViewMode = viewModel::toggleInspectorViewMode,
+                    onToggleSelect = viewModel::toggleEntrySelection,
+                    onSelectAllVisible = viewModel::selectAllVisibleEntries,
+                    onClearSelection = viewModel::clearEntrySelection,
+                    onExtractAll = { viewModel.requestExtractToFolder(selectedOnly = false) },
+                    onExtractSelected = { viewModel.requestExtractToFolder(selectedOnly = true) },
+                    onShareSelected = {
+                        val ready = uiState.inspectorState as? InspectorUiState.Ready
+                        val selection = ready?.selectedPaths?.takeIf { it.isNotEmpty() }
+                        viewModel.extractAndShare(selectedPaths = selection)
+                    },
+                    onOpenEntryWith = { path ->
+                        viewModel.extractAndShare(selectedPaths = setOf(path), openSingleWith = true)
+                    },
+                    onPickAnother = {
+                        openArchiveLauncher.launch(null)
+                    }
+                )
+            }
+        } else {
+            val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
+                Crossfade(
+                    targetState = uiState.activeTab,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "tab_crossfade",
+                    modifier = contentModifier
+                ) { tab ->
+                    when (tab) {
+                        AppTab.HOME -> HomeScreen(
+                            recentHistory = recentHistory,
+                            onOpenMenuClick = { scope.launch { drawerState.open() } },
+                            onShareAppClick = { FormatUtils.shareApp(context) },
+                            onUnpackDownloadsClick = { openArchiveLauncher.launch(DOWNLOADS_INITIAL_URI) },
+                            onUnpackOtherFolderClick = { openArchiveLauncher.launch(null) },
+                            onArchiveFilesClick = { pickSourceFilesLauncher.launch(arrayOf("*/*")) },
+                            onArchiveFoldersClick = { pickSourceFolderLauncher.launch(null) },
+                            onArchiveMediaClick = {
+                                pickMediaLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onFormatsClick = { viewModel.selectTab(AppTab.FORMATS) },
+                            onHistoryItemClick = viewModel::openHistoryItem,
+                            onDeleteHistoryItem = viewModel::deleteHistoryItem,
+                            onClearHistory = viewModel::clearHistory,
+                            modifier = Modifier
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                        )
+
+                        AppTab.CREATE -> CreateArchiveScreen(
+                            state = uiState.createState,
+                            onBack = { viewModel.selectTab(AppTab.HOME) },
+                            onAddFilesClick = { pickSourceFilesLauncher.launch(arrayOf("*/*")) },
+                            onAddMediaClick = {
+                                pickMediaLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onAddFolderClick = { pickSourceFolderLauncher.launch(null) },
+                            onRemoveItem = viewModel::removeSourceItem,
+                            onClearAll = viewModel::clearSourceItems,
+                            onNameChange = viewModel::updateArchiveName,
+                            onFormatSelect = viewModel::selectCreateFormat,
+                            onCompressionSelect = viewModel::selectCompressionLevel,
+                            onSaveClick = {
+                                saveArchiveLauncher.launch(viewModel.suggestedOutputFileName())
+                            },
+                            onShareClick = viewModel::createAndShareArchive,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        )
+
+                        AppTab.FORMATS -> FormatsScreen(
+                            themeMode = uiState.themeMode,
+                            onBack = { viewModel.selectTab(AppTab.HOME) },
+                            onSelectThemeMode = viewModel::setThemeMode,
+                            onCreateWithFormat = viewModel::openCreateWithFormat,
+                            onShareApp = { FormatUtils.shareApp(context) },
+                            onSendFeedback = { FormatUtils.sendFeedback(context) },
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        )
+                    }
+                }
+            }
+
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    AppDrawerSheet(
+                        activeTab = uiState.activeTab,
+                        themeMode = uiState.themeMode,
+                        onSelectTab = { tab ->
+                            viewModel.selectTab(tab)
+                            scope.launch { drawerState.close() }
+                        },
+                        onCycleTheme = viewModel::cycleThemeMode,
+                        onShareApp = {
+                            scope.launch { drawerState.close() }
+                            FormatUtils.shareApp(context)
+                        },
+                        onSendFeedback = {
+                            scope.launch { drawerState.close() }
+                            FormatUtils.sendFeedback(context)
+                        }
+                    )
+                }
+            ) {
+                BackHandler(enabled = drawerState.isOpen) {
+                    scope.launch { drawerState.close() }
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavRail = maxWidth >= 840.dp
+                    Scaffold(
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        containerColor = MaterialTheme.colorScheme.background
+                    ) { _ ->
+                        if (useNavRail) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                AppNavigationRail(
+                                    activeTab = uiState.activeTab,
+                                    onSelectTab = viewModel::selectTab
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    mainContent(Modifier.fillMaxSize())
+                                }
+                            }
+                        } else {
+                            mainContent(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppDrawerSheet(
+    activeTab: AppTab,
+    themeMode: ThemeMode,
+    onSelectTab: (AppTab) -> Unit,
+    onCycleTheme: () -> Unit,
+    onShareApp: () -> Unit,
+    onSendFeedback: () -> Unit
+) {
+    val greenAccent = MaterialTheme.colorScheme.primary
+    val themeLabel = when (themeMode) {
+        ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+        ThemeMode.DARK -> stringResource(R.string.theme_dark)
+        ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+    }
+
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ExtractorBrandEmblem(
+                    color = greenAccent,
+                    cutoutColor = MaterialTheme.colorScheme.surface,
+                    size = 36.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = greenAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(R.string.drawer_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(10.dp))
+
+        NavigationDrawerItem(
+            selected = activeTab == AppTab.HOME,
+            onClick = { onSelectTab(AppTab.HOME) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home,
+                    contentDescription = null
+                )
+            },
+            label = { Text(stringResource(R.string.nav_home)) },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_home")
+        )
+        NavigationDrawerItem(
+            selected = activeTab == AppTab.CREATE,
+            onClick = { onSelectTab(AppTab.CREATE) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.CREATE) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
+                    contentDescription = null
+                )
+            },
+            label = { Text(stringResource(R.string.nav_create)) },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_create")
+        )
+        NavigationDrawerItem(
+            selected = activeTab == AppTab.FORMATS,
+            onClick = { onSelectTab(AppTab.FORMATS) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.FORMATS) Icons.Rounded.GridView else Icons.Outlined.GridView,
+                    contentDescription = null
+                )
+            },
+            label = { Text(stringResource(R.string.nav_formats)) },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_formats")
+        )
+
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(10.dp))
+
+        NavigationDrawerItem(
+            selected = false,
+            onClick = onCycleTheme,
+            icon = { Icon(Icons.Outlined.DarkMode, contentDescription = null) },
+            label = { Text("Tema: $themeLabel") },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_theme_toggle")
+        )
+        NavigationDrawerItem(
+            selected = false,
+            onClick = onShareApp,
+            icon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+            label = { Text(stringResource(R.string.about_share_app)) },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_share_app")
+        )
+        NavigationDrawerItem(
+            selected = false,
+            onClick = onSendFeedback,
+            icon = { Icon(Icons.Outlined.RateReview, contentDescription = null) },
+            label = { Text(stringResource(R.string.about_rate_app)) },
+            modifier = Modifier
+                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                .testTag("drawer_feedback")
+        )
+    }
+}
+
+@Composable
+private fun AppNavigationRail(
+    activeTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+    ) {
+        NavigationRailItem(
+            selected = activeTab == AppTab.HOME,
+            onClick = { onSelectTab(AppTab.HOME) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home,
+                    contentDescription = stringResource(R.string.nav_home)
+                )
+            },
+            label = { Text(stringResource(R.string.nav_home)) },
+            modifier = Modifier.testTag("rail_home")
+        )
+        NavigationRailItem(
+            selected = activeTab == AppTab.CREATE,
+            onClick = { onSelectTab(AppTab.CREATE) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.CREATE) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
+                    contentDescription = stringResource(R.string.nav_create)
+                )
+            },
+            label = { Text(stringResource(R.string.nav_create)) },
+            modifier = Modifier.testTag("rail_create")
+        )
+        NavigationRailItem(
+            selected = activeTab == AppTab.FORMATS,
+            onClick = { onSelectTab(AppTab.FORMATS) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.FORMATS) Icons.Rounded.GridView else Icons.Outlined.GridView,
+                    contentDescription = stringResource(R.string.nav_formats)
+                )
+            },
+            label = { Text(stringResource(R.string.nav_formats)) },
+            modifier = Modifier.testTag("rail_formats")
+        )
+    }
+}

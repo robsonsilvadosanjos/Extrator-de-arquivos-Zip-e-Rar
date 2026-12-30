@@ -1,0 +1,139 @@
+<resources>
+    <string name="app_name">Zip Rar Extractor</string>
+    <string name="app_tagline">Estúdio de Compactação</string>
+
+    <!-- Navigation & Drawer -->
+    <string name="nav_home">Operações</string>
+    <string name="nav_create">Compactar</string>
+    <string name="nav_formats">Formatos</string>
+    <string name="cd_open_menu">Abrir menu</string>
+    <string name="drawer_subtitle">Compactador e extrator rápido</string>
+
+    <!-- Home Operations (Reference UI) -->
+    <string name="home_select_operation">selecione uma nova operação</string>
+    <string name="op_unpack_downloads">extrair de downloads</string>
+    <string name="op_unpack_other">extrair de outra pasta</string>
+    <string name="op_archive_files">compactar arquivos</string>
+    <string name="op_archive_folders">compactar pastas</string>
+    <string name="op_archive_media">compactar fotos e vídeos</string>
+    <string name="home_hero_title">Seus arquivos em tempo recorde</string>
+    <string name="home_hero_subtitle">Inspecione, extraia e compacte em 18 formatos direto no dispositivo.</string>
+    <string name="action_open_archive">Abrir Arquivo</string>
+    <string name="action_open_archive_sub">ZIP, 7Z, RAR, ISO, TAR…</string>
+    <string name="action_create_archive">Criar Pacote</string>
+    <string name="action_create_archive_sub">Empacote arquivos e pastas</string>
+    <string name="home_supported_strip">FORMATOS SUPORTADOS</string>
+    <string name="home_recent_title">Atividade recente</string>
+    <string name="home_recent_clear">Limpar</string>
+    <string name="home_empty_title">Nenhum arquivo recente</string>
+    <string name="home_empty_subtitle">Toque em uma operação acima para abrir ou criar seu primeiro pacote.</string>
+    <string name="home_quick_media">Fotos e Vídeos</string>
+    <string name="home_quick_media_sub">Compactar galeria</string>
+    <string name="home_quick_folder">Pasta Inteira</string>
+    <string name="home_quick_folder_sub">Empacotar diretório</string>
+    <string name="home_bento_tools_title">Ferramentas Rápidas</string>
+    <string name="home_stat_archives">Pacotes</string>
+    <string name="home_stat_items">Arquivos</string>
+    <string name="home_stat_formats">Formatos</string>
+
+    <!-- Theme -->
+    <string name="theme_toggle_cd">Alternar tema</string>
+    <string name="theme_mode_label">Aparência do aplicativo</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Escuro</string>
+
+    <!-- Inspector -->
+    <string name="inspector_extract_all">Extrair Tudo</string>
+    <string name="inspector_extract_selected">Extrair (%1$d)</string>
+    <string name="inspector_share">Compartilhar</string>
+    <string name="inspector_open_with">Abrir com…</string>
+    <string name="inspector_search_hint">Buscar dentro do pacote…</string>
+    <string name="inspector_select_all">Selecionar tudo</string>
+    <string name="inspector_clear_selection">Limpar seleção</string>
+    <string name="inspector_empty_folder">Nenhum item encontrado neste filtro</string>
+    <string name="inspector_root_folder">Raiz</string>
+    <string name="inspector_ratio_saved">Economia: %1$d%%</string>
+    <string name="inspector_items_count">%1$d itens</string>
+    <string name="inspector_error_title">Não foi possível abrir o arquivo</string>
+    <string name="inspector_error_retry">Escolher outro arquivo</string>
+    <string name="inspector_readonly_notice">Este formato suporta visualização informativa ou extração parcial sem bibliotecas nativas.</string>
+    <string name="inspector_action_share_archive">Compartilhar pacote</string>
+    <string name="inspector_filter_all">Todos</string>
+    <string name="inspector_filter_folders">Pastas</string>
+    <string name="inspector_filter_files">Arquivos</string>
+    <string name="inspector_toggle_view_cd">Alternar grade e lista</string>
+
+    <!-- Extraction Progress & Result -->
+    <string name="progress_extracting">Extraindo arquivos…</string>
+    <string name="progress_compressing">Compactando pacote…</string>
+    <string name="progress_cancel">Cancelar</string>
+    <string name="result_extract_title">Extração concluída</string>
+    <string name="result_compress_title">Pacote criado</string>
+    <string name="result_files_count">%1$d arquivo(s)</string>
+    <string name="result_share_extracted">Compartilhar arquivos</string>
+    <string name="result_share_archive">Compartilhar pacote</string>
+    <string name="result_done">Concluir</string>
+    <string name="result_saved_to">Salvo em: %1$s</string>
+
+    <!-- Create Screen -->
+    <string name="create_title">Estúdio de Compactação</string>
+    <string name="create_subtitle">Monte pacotes otimizados com arquivos, fotos, vídeos ou pastas completas.</string>
+    <string name="create_add_files">Arquivos</string>
+    <string name="create_add_media">Mídia</string>
+    <string name="create_add_folder">Pasta</string>
+    <string name="create_selected_items">Conteúdo do Pacote (%1$d)</string>
+    <string name="create_empty_items">Adicione arquivos, fotos, vídeos ou uma pasta nos cards acima.</string>
+    <string name="create_name_label">Nome do arquivo</string>
+    <string name="create_name_placeholder">meu_pacote</string>
+    <string name="create_format_label">Formato de saída</string>
+    <string name="create_compression_label">Nível de compressão</string>
+    <string name="create_level_fast">Rápido</string>
+    <string name="create_level_normal">Padrão</string>
+    <string name="create_level_max">Máximo</string>
+    <string name="create_btn_save">Salvar Pacote</string>
+    <string name="create_btn_share">Compactar e Enviar</string>
+    <string name="create_clear_all">Limpar lista</string>
+    <string name="create_single_file_hint">Formatos de arquivo único (GZ, BZ2, XZ, LZMA, LZ4) compactam 1 arquivo por vez. Para múltiplos arquivos, use ZIP, 7Z, TAR.GZ, TAR.BZ2, TAR.XZ, TAR, CPIO ou AR.</string>
+
+    <!-- Formats Screen -->
+    <string name="formats_title">Central de Formatos</string>
+    <string name="formats_subtitle">Catálogo completo com nível de suporte e atalho direto para criação.</string>
+    <string name="formats_search_hint">Filtrar formato (ex.: 7z, zip, iso)…</string>
+    <string name="formats_filter_all">Todos</string>
+    <string name="formats_filter_rw">Extrair e Criar</string>
+    <string name="formats_filter_ro">Somente Extrair</string>
+    <string name="formats_filter_info">Em breve</string>
+    <string name="formats_use_format">Criar pacote %1$s</string>
+    <string name="badge_read_write">Extrair e Criar</string>
+    <string name="badge_read_only">Extrair</string>
+    <string name="badge_info_only">Em breve</string>
+    <string name="about_title">Sobre o Zip Rar Extractor</string>
+    <string name="about_body">Todo o processamento acontece localmente no seu aparelho, garantindo velocidade e total privacidade dos seus dados.</string>
+    <string name="about_share_app">Indicar app</string>
+    <string name="about_rate_app">Enviar comentário</string>
+    <string name="about_privacy_chip">100% offline · Sem envio para nuvem</string>
+
+    <!-- Common / Errors -->
+    <string name="cd_back">Voltar</string>
+    <string name="cd_remove">Remover</string>
+    <string name="cd_clear_search">Limpar busca</string>
+    <string name="cd_share">Compartilhar</string>
+    <string name="cd_open">Abrir</string>
+    <string name="cd_hero_art">Ilustração de caixa de arquivos compactados</string>
+    <string name="cd_empty_art">Ilustração de pasta vazia</string>
+    <string name="cd_selected">Selecionado</string>
+    <string name="cd_unselected">Não selecionado</string>
+    <string name="msg_no_share_app">Nenhum aplicativo disponível para compartilhar este arquivo.</string>
+    <string name="msg_cancelled">Operação cancelada.</string>
+    <string name="msg_error_generic">Erro: %1$s</string>
+    <string name="msg_history_cleared">Histórico limpo.</string>
+    <string name="msg_file_unavailable">Arquivo não está mais acessível. Selecione novamente.</string>
+    <string name="msg_extracted_share_ready">Arquivos prontos para compartilhar.</string>
+    <string name="msg_share_app_text">Experimente o Zip Rar Extractor — abra, extraia e compacte arquivos ZIP, 7Z, RAR, TAR, GZ, BZ2, XZ, LZMA, LZ4 e ISO direto no Android!</string>
+    <string name="msg_feedback_subject">Avaliação — Zip Rar Extractor</string>
+    <string name="op_extracted">Extraído</string>
+    <string name="op_created">Criado</string>
+    <string name="op_inspected">Inspecionado</string>
+    <string name="single_file_warning">Este formato só aceita 1 arquivo. Escolha ZIP, 7Z ou TAR.GZ para empacotar vários itens.</string>
+</resources>

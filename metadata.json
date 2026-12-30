@@ -1,0 +1,6 @@
+{
+  "name": "Zip Rar Extractor",
+  "description": "Compactador e extrator rápido e simples de arquivos ZIP, 7Z, RAR, TAR, GZ, BZ2, XZ, LZMA, LZ4, AR, CPIO e ISO direto no dispositivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

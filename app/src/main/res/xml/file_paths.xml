@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="shared_extracted"
+        path="shared_extracted/" />
+    <cache-path
+        name="shared_archives"
+        path="shared_archives/" />
+    <files-path
+        name="saved_archives"
+        path="archives/" />
+</paths>
