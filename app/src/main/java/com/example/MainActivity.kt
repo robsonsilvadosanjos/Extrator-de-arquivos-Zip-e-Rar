@@ -18,7 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +45,6 @@ import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -82,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.ArchivePasswordDialog
 import com.example.ui.components.ExtractorBrandEmblem
 import com.example.ui.components.OperationProgressDialog
 import com.example.ui.components.OperationResultDialog
@@ -89,8 +89,11 @@ import com.example.ui.screens.ArchiveInspectorScreen
 import com.example.ui.screens.CreateArchiveScreen
 import com.example.ui.screens.FormatsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.theme.FrostedGlassBackdrop
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ZipRarExtractorTheme
+import com.example.ui.theme.glassBarBrush
+import com.example.ui.theme.glassSurface
 import com.example.ui.viewmodel.AppTab
 import com.example.ui.viewmodel.ArchiveViewModel
 import com.example.ui.viewmodel.InspectorUiState
@@ -264,14 +267,19 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         )
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+    uiState.passwordPrompt?.let { prompt ->
+        ArchivePasswordDialog(
+            prompt = prompt,
+            onDismiss = viewModel::dismissPasswordPrompt,
+            onConfirm = viewModel::submitPassword
+        )
+    }
+
+    FrostedGlassBackdrop(modifier = Modifier.fillMaxSize()) {
         if (uiState.inspectorState !is InspectorUiState.Closed) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = MaterialTheme.colorScheme.background
+                containerColor = Color.Transparent
             ) { _ ->
                 ArchiveInspectorScreen(
                     state = uiState.inspectorState,
@@ -311,7 +319,6 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                         AppTab.HOME -> HomeScreen(
                             recentHistory = recentHistory,
                             onOpenMenuClick = { scope.launch { drawerState.open() } },
-                            onShareAppClick = { FormatUtils.shareApp(context) },
                             onUnpackDownloadsClick = { openArchiveLauncher.launch(DOWNLOADS_INITIAL_URI) },
                             onUnpackOtherFolderClick = { openArchiveLauncher.launch(null) },
                             onArchiveFilesClick = { pickSourceFilesLauncher.launch(arrayOf("*/*")) },
@@ -343,6 +350,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                             onRemoveItem = viewModel::removeSourceItem,
                             onClearAll = viewModel::clearSourceItems,
                             onNameChange = viewModel::updateArchiveName,
+                            onPasswordChange = viewModel::updateCreatePassword,
                             onFormatSelect = viewModel::selectCreateFormat,
                             onCompressionSelect = viewModel::selectCompressionLevel,
                             onSaveClick = {
@@ -379,10 +387,6 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                         onShareApp = {
                             scope.launch { drawerState.close() }
                             FormatUtils.shareApp(context)
-                        },
-                        onSendFeedback = {
-                            scope.launch { drawerState.close() }
-                            FormatUtils.sendFeedback(context)
                         }
                     )
                 }
@@ -394,7 +398,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                     val useNavRail = maxWidth >= 840.dp
                     Scaffold(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = Color.Transparent
                     ) { _ ->
                         if (useNavRail) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -422,8 +426,7 @@ private fun AppDrawerSheet(
     themeMode: ThemeMode,
     onSelectTab: (AppTab) -> Unit,
     onCycleTheme: () -> Unit,
-    onShareApp: () -> Unit,
-    onSendFeedback: () -> Unit
+    onShareApp: () -> Unit
 ) {
     val greenAccent = MaterialTheme.colorScheme.primary
     val orangeAccent = MaterialTheme.colorScheme.secondary
@@ -433,46 +436,58 @@ private fun AppDrawerSheet(
         ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
     }
 
+    val drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+
     ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .glassSurface(shape = drawerShape, emphasized = true),
+        drawerContainerColor = Color.Transparent,
+        drawerShape = drawerShape
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
             ) {
                 ExtractorBrandEmblem(
                     color = greenAccent,
                     cutoutColor = MaterialTheme.colorScheme.surface,
-                    size = 36.dp
+                    size = 34.dp
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = greenAccent,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = stringResource(R.string.drawer_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(2.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
 
             DrawerMenuCard(
                 label = stringResource(R.string.nav_home),
@@ -500,12 +515,13 @@ private fun AppDrawerSheet(
             )
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 4.dp)
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(vertical = 2.dp)
             )
 
             DrawerMenuCard(
-                label = "Tema: $themeLabel",
+                label = stringResource(R.string.drawer_theme_label),
+                trailingBadge = themeLabel,
                 icon = Icons.Outlined.DarkMode,
                 accentColor = MaterialTheme.colorScheme.primary,
                 selected = false,
@@ -520,14 +536,6 @@ private fun AppDrawerSheet(
                 onClick = onShareApp,
                 modifier = Modifier.testTag("drawer_share_app")
             )
-            DrawerMenuCard(
-                label = stringResource(R.string.about_rate_app),
-                icon = Icons.Outlined.RateReview,
-                accentColor = greenAccent,
-                selected = false,
-                onClick = onSendFeedback,
-                modifier = Modifier.testTag("drawer_feedback")
-            )
         }
     }
 }
@@ -539,60 +547,85 @@ private fun DrawerMenuCard(
     accentColor: Color,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingBadge: String? = null
 ) {
-    val containerColor = if (selected) {
-        accentColor.copy(alpha = 0.12f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val borderColor = if (selected) accentColor else accentColor.copy(alpha = 0.55f)
-    val borderWidth = if (selected) 1.8.dp else 1.2.dp
+    val cardShape = RoundedCornerShape(14.dp)
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = containerColor,
-        border = BorderStroke(borderWidth, borderColor),
+        shape = cardShape,
+        color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 50.dp)
+            .glassSurface(
+                shape = cardShape,
+                accent = if (selected) accentColor else null,
+                emphasized = selected
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(accentColor)
+                )
+                Spacer(Modifier.width(7.dp))
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(accentColor.copy(alpha = if (selected) 0.22f else 0.12f))
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (trailingBadge != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentColor.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = trailingBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accentColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = accentColor.copy(alpha = 0.7f),
-                modifier = Modifier.size(20.dp)
+                tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -604,8 +637,10 @@ private fun AppNavigationRail(
     onSelectTab: (AppTab) -> Unit
 ) {
     NavigationRail(
-        containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+        containerColor = Color.Transparent,
+        modifier = Modifier
+            .background(glassBarBrush())
+            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         NavigationRailItem(
             selected = activeTab == AppTab.HOME,

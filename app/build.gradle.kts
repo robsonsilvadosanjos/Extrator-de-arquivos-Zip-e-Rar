@@ -123,6 +123,7 @@ dependencies {
   implementation(libs.commons.compress)
   implementation(libs.tukaani.xz)
   implementation(libs.junrar)
+  implementation(libs.zip4j)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

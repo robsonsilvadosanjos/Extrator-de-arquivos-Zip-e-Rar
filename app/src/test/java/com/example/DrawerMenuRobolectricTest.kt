@@ -25,22 +25,25 @@ class DrawerMenuRobolectricTest {
         composeRule.onNodeWithTag("home_menu_button").performClick()
         composeRule.waitForIdle()
 
-        // Verify all 6 menu card entries are displayed
+        // Verify the 5 menu card entries are displayed
         listOf(
             "drawer_home",
             "drawer_create",
             "drawer_formats",
             "drawer_theme_toggle",
-            "drawer_share_app",
-            "drawer_feedback"
+            "drawer_share_app"
         ).forEach { tag ->
             composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         }
 
-        // Verify theme toggle card updates its label
+        // Verify "Enviar comentário" item was removed
+        composeRule.onNodeWithTag("drawer_feedback").assertDoesNotExist()
+        composeRule.onNodeWithText("Enviar comentário").assertDoesNotExist()
+
+        // Verify theme toggle card updates its badge label
         composeRule.onNodeWithTag("drawer_theme_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Tema: Sistema").assertIsDisplayed()
+        composeRule.onNodeWithText("Sistema").assertIsDisplayed()
 
         // Verify navigating via a menu card works
         composeRule.onNodeWithTag("drawer_formats").performClick()

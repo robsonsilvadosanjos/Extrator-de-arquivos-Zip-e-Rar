@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -59,7 +61,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +72,8 @@ import com.example.R
 import com.example.data.model.ArchiveEntry
 import com.example.ui.components.FileTypeIconBox
 import com.example.ui.components.FormatBadge
+import com.example.ui.theme.glassBarBrush
+import com.example.ui.theme.glassSurface
 import com.example.ui.viewmodel.InspectorEntryFilter
 import com.example.ui.viewmodel.InspectorUiState
 import com.example.util.FormatUtils
@@ -115,7 +121,7 @@ fun ArchiveInspectorScreen(
                         CircularProgressIndicator()
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Analisando pacote…",
+                            text = stringResource(R.string.inspector_analyzing),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -131,10 +137,11 @@ fun ArchiveInspectorScreen(
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val errShape = RoundedCornerShape(22.dp)
                     Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        shape = errShape,
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        modifier = Modifier.glassSurface(shape = errShape, accent = MaterialTheme.colorScheme.error)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -236,10 +243,17 @@ fun ArchiveInspectorScreen(
                     ) {
                         // Archive Metrics Card
                         item {
+                            val metricsShape = RoundedCornerShape(18.dp)
                             Card(
-                                shape = RoundedCornerShape(6.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                                shape = metricsShape,
+                                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassSurface(
+                                        shape = metricsShape,
+                                        accent = MaterialTheme.colorScheme.primary,
+                                        emphasized = true
+                                    )
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -250,13 +264,57 @@ fun ArchiveInspectorScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        FormatBadge(format = inspection.format)
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .padding(end = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FormatBadge(format = inspection.format)
+                                            if (inspection.isEncrypted) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                                    ),
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    modifier = Modifier.testTag("inspector_encrypted_badge")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Lock,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = stringResource(R.string.badge_encrypted),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.secondary,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         Surface(
                                             color = MaterialTheme.colorScheme.primaryContainer,
                                             shape = RoundedCornerShape(999.dp)
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.inspector_items_count, inspection.fileCount),
+                                                text = pluralStringResource(
+                                                    R.plurals.items_count_plural,
+                                                    inspection.fileCount,
+                                                    inspection.fileCount
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -269,19 +327,19 @@ fun ArchiveInspectorScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         MetricBentoTile(
-                                            label = "COMPACTADO",
+                                            label = stringResource(R.string.metric_compressed),
                                             value = FormatUtils.formatBytes(inspection.archiveSizeBytes),
                                             modifier = Modifier.weight(1f)
                                         )
                                         MetricBentoTile(
-                                            label = "EXTRAÍDO",
+                                            label = stringResource(R.string.metric_extracted),
                                             value = if (inspection.totalUncompressedBytes > 0) {
                                                 FormatUtils.formatBytes(inspection.totalUncompressedBytes)
                                             } else "—",
                                             modifier = Modifier.weight(1f)
                                         )
                                         MetricBentoTile(
-                                            label = "ECONOMIA",
+                                            label = stringResource(R.string.metric_savings),
                                             value = if (inspection.savingsPercent > 0) "${inspection.savingsPercent}%" else "—",
                                             modifier = Modifier.weight(1f)
                                         )
@@ -304,10 +362,13 @@ fun ArchiveInspectorScreen(
 
                         if (inspection.isLimitedInfoOnly) {
                             item {
+                                val noticeShape = RoundedCornerShape(16.dp)
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    color = Color.Transparent,
+                                    shape = noticeShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .glassSurface(shape = noticeShape)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(16.dp),
@@ -425,7 +486,11 @@ fun ArchiveInspectorScreen(
                                         }
                                     } else {
                                         Text(
-                                            text = "${visibleEntries.size} resultados",
+                                            text = pluralStringResource(
+                                                R.plurals.search_results_plural,
+                                                visibleEntries.size,
+                                                visibleEntries.size
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -511,19 +576,22 @@ fun ArchiveInspectorScreen(
                 // Bottom Action Dock
                 if (!inspection.isLimitedInfoOnly) {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
+                        color = Color.Transparent,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(glassBarBrush())
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             val selCount = state.selectedPaths.size
                             FilledTonalButton(
                                 onClick = onShareSelected,
@@ -557,6 +625,7 @@ fun ArchiveInspectorScreen(
                                     maxLines = 1
                                 )
                             }
+                            }
                         }
                     }
                 }
@@ -572,9 +641,11 @@ private fun InspectorTopBar(
     trailingAction: @Composable (() -> Unit)? = null
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(glassBarBrush())
     ) {
         Column {
             Row(
@@ -610,8 +681,8 @@ private fun MetricBentoTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -641,17 +712,17 @@ private fun ArchiveEntryRow(
     onToggleSelect: () -> Unit,
     onClick: () -> Unit
 ) {
+    val rowShape = RoundedCornerShape(16.dp)
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
+        shape = rowShape,
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
+            .glassSurface(
+                shape = rowShape,
+                accent = if (isSelected) MaterialTheme.colorScheme.primary else null,
+                emphasized = isSelected
+            )
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -671,8 +742,9 @@ private fun ArchiveEntryRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
+                val folderLabel = stringResource(R.string.inspector_entry_folder)
                 val meta = buildString {
-                    append(if (entry.isDirectory) "Pasta" else FormatUtils.formatBytes(entry.sizeBytes))
+                    append(if (entry.isDirectory) folderLabel else FormatUtils.formatBytes(entry.sizeBytes))
                     if (entry.lastModifiedMillis > 0L) {
                         append(" · ")
                         append(FormatUtils.formatDate(entry.lastModifiedMillis))
@@ -710,16 +782,17 @@ private fun ArchiveEntryGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val gridShape = RoundedCornerShape(16.dp)
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier.clickable(onClick = onClick)
+        shape = gridShape,
+        color = Color.Transparent,
+        modifier = modifier
+            .glassSurface(
+                shape = gridShape,
+                accent = if (isSelected) MaterialTheme.colorScheme.primary else null,
+                emphasized = isSelected
+            )
+            .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
@@ -745,7 +818,8 @@ private fun ArchiveEntryGridCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (entry.isDirectory) "Pasta" else FormatUtils.formatBytes(entry.sizeBytes),
+                    text = if (entry.isDirectory) stringResource(R.string.inspector_entry_folder)
+                    else FormatUtils.formatBytes(entry.sizeBytes),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1

@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +62,8 @@ import com.example.data.model.FormatCapability
 import com.example.ui.components.CapabilityPill
 import com.example.ui.components.FormatBadge
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.glassBarBrush
+import com.example.ui.theme.glassSurface
 
 private enum class FormatFilter(val labelRes: Int, val capability: FormatCapability?) {
     ALL(R.string.formats_filter_all, null),
@@ -110,7 +112,10 @@ fun FormatsScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        Surface(
+            color = Color.Transparent,
+            modifier = Modifier.background(glassBarBrush())
+        ) {
             Column {
                 Row(
                     modifier = Modifier
@@ -133,7 +138,7 @@ fun FormatsScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
 
@@ -161,7 +166,7 @@ fun FormatsScreen(
                     ) {
                         FormatSummaryOutlineCard(
                             count = "$rwCount",
-                            label = "Extrair e Criar",
+                            label = stringResource(R.string.badge_read_write),
                             accent = greenAccent,
                             selected = activeFilter == FormatFilter.READ_WRITE,
                             onClick = {
@@ -172,7 +177,7 @@ fun FormatsScreen(
                         )
                         FormatSummaryOutlineCard(
                             count = "$roCount",
-                            label = "Extrair",
+                            label = stringResource(R.string.badge_read_only),
                             accent = orangeAccent,
                             selected = activeFilter == FormatFilter.READ_ONLY,
                             onClick = {
@@ -183,7 +188,7 @@ fun FormatsScreen(
                         )
                         FormatSummaryOutlineCard(
                             count = "$infoCount",
-                            label = "Em breve",
+                            label = stringResource(R.string.badge_info_only),
                             accent = MaterialTheme.colorScheme.onSurfaceVariant,
                             selected = activeFilter == FormatFilter.INFO,
                             onClick = {
@@ -235,10 +240,13 @@ fun FormatsScreen(
                 }
 
                 items(filteredFormats, key = { it.id }) { format ->
+                    val cardShape = RoundedCornerShape(16.dp)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        shape = cardShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = cardShape)
                     ) {
                         Column(
                             modifier = Modifier
@@ -306,10 +314,13 @@ fun FormatsScreen(
 
                 // Theme & About Card
                 item {
+                    val aboutShape = RoundedCornerShape(18.dp)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.5.dp, greenAccent.copy(alpha = 0.6f))
+                        shape = aboutShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = aboutShape, accent = greenAccent, emphasized = true)
                     ) {
                         Column(
                             modifier = Modifier
@@ -401,15 +412,16 @@ private fun FormatSummaryOutlineCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val statShape = RoundedCornerShape(14.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = if (selected) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (selected) 1.8.dp else 1.dp,
-            color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
+        shape = statShape,
+        color = Color.Transparent,
+        modifier = modifier.glassSurface(
+            shape = statShape,
+            accent = if (selected) accent else null,
+            emphasized = selected
+        )
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

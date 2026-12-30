@@ -13,37 +13,54 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import java.util.Locale
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -52,6 +69,8 @@ import com.example.data.model.FormatCapability
 import com.example.data.model.OperationProgress
 import com.example.data.model.OperationResult
 import com.example.ui.theme.accentColor
+import com.example.ui.theme.glassDialogColor
+import com.example.ui.viewmodel.PasswordPromptState
 import com.example.util.FormatUtils
 
 @Composable
@@ -117,7 +136,7 @@ fun fileIconFor(name: String, isDirectory: Boolean): Pair<ImageVector, Color> {
         "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "lzma", "lz4", "iso", "ar", "cpio" -> Icons.Outlined.FolderZip to Color(0xFF1A4FD6)
         "kt", "java", "py", "js", "ts", "html", "css", "json", "xml", "yaml", "yml", "c", "cpp", "cs" -> Icons.Outlined.Code to Color(0xFF0284C7)
         "txt", "md", "doc", "docx", "rtf", "csv", "log", "xls", "xlsx", "ppt", "pptx" -> Icons.Outlined.Description to Color(0xFF475569)
-        else -> Icons.Outlined.InsertDriveFile to Color(0xFF64748B)
+        else -> Icons.AutoMirrored.Outlined.InsertDriveFile to Color(0xFF64748B)
     }
 }
 
@@ -151,6 +170,9 @@ fun OperationProgressDialog(
 ) {
     AlertDialog(
         onDismissRequest = { },
+        containerColor = glassDialogColor(),
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(22.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
@@ -198,8 +220,9 @@ fun OperationProgressDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val safeTotal = progress.totalItems.coerceAtLeast(1)
                     Text(
-                        text = "${progress.processedItems}/${progress.totalItems.coerceAtLeast(1)} itens",
+                        text = "${progress.processedItems}/${pluralStringResource(R.plurals.items_count_plural, safeTotal, safeTotal)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -230,6 +253,9 @@ fun OperationResultDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(),
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(22.dp),
         icon = {
             Box(
                 contentAlignment = Alignment.Center,
@@ -268,18 +294,18 @@ fun OperationResultDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("ARQUIVOS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.metric_files), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${result.itemCount}", style = MaterialTheme.typography.titleMedium)
                         }
                         Column {
-                            Text("TAMANHO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.metric_size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(FormatUtils.formatBytes(result.outputSizeBytes), style = MaterialTheme.typography.titleMedium)
                         }
                         Column {
-                            Text("TEMPO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.metric_time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = if (result.elapsedMillis < 1000) "${result.elapsedMillis} ms"
-                                else "${String.format("%.1f", result.elapsedMillis / 1000.0)} s",
+                                else "${String.format(Locale.forLanguageTag("pt-BR"), "%.1f", result.elapsedMillis / 1000.0)} s",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -314,3 +340,112 @@ fun OperationResultDialog(
         }
     )
 }
+
+@Composable
+fun ArchivePasswordDialog(
+    prompt: PasswordPromptState,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var password by remember(prompt.displayName) { mutableStateOf("") }
+    var passwordVisible by remember(prompt.displayName) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glassDialogColor(),
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(22.dp),
+        icon = {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.password_dialog_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.password_dialog_body, prompt.displayName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.password_dialog_hint)) },
+                    singleLine = true,
+                    isError = prompt.errorMessage != null,
+                    supportingText = prompt.errorMessage?.let { msg ->
+                        {
+                            Text(
+                                text = msg,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("password_dialog_error")
+                            )
+                        }
+                    },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onConfirm(password) }
+                    ),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.testTag("password_dialog_toggle_visibility")
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff
+                                else Icons.Outlined.Visibility,
+                                contentDescription = stringResource(
+                                    if (passwordVisible) R.string.cd_hide_password
+                                    else R.string.cd_show_password
+                                )
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("password_dialog_input")
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("password_dialog_cancel")
+            ) {
+                Text(stringResource(R.string.password_dialog_cancel))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(password) },
+                modifier = Modifier.testTag("password_dialog_confirm")
+            ) {
+                Text(stringResource(R.string.password_dialog_confirm))
+            }
+        }
+    )
+}
+

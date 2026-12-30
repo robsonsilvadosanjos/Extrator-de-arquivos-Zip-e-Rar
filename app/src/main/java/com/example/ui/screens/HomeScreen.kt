@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Menu
@@ -38,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,13 +50,13 @@ import com.example.ui.components.ExtractorBrandEmblem
 import com.example.ui.components.FormatBadge
 import com.example.ui.components.IsometricCubeOperationIcon
 import com.example.ui.components.drawSubtleWatermarkPattern
+import com.example.ui.theme.glassSurface
 import com.example.util.FormatUtils
 
 @Composable
 fun HomeScreen(
     recentHistory: List<ArchiveHistoryEntity>,
     onOpenMenuClick: () -> Unit,
-    onShareAppClick: () -> Unit,
     onUnpackDownloadsClick: () -> Unit,
     onUnpackOtherFolderClick: () -> Unit,
     onArchiveFilesClick: () -> Unit,
@@ -86,55 +85,45 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Classic Reference Top Header: Hamburger + Cube Emblem + Green Brand Title + Orange Share Icon
+            // Frosted Glass Top Header Pill
             item {
+                val headerShape = RoundedCornerShape(18.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .glassSurface(shape = headerShape, emphasized = false)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onOpenMenuClick,
-                            modifier = Modifier.testTag("home_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = stringResource(R.string.cd_open_menu),
-                                tint = greenAccent,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        ExtractorBrandEmblem(
-                            color = greenAccent,
-                            cutoutColor = MaterialTheme.colorScheme.background,
-                            size = 32.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = greenAccent,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
                     IconButton(
-                        onClick = onShareAppClick,
-                        modifier = Modifier.testTag("home_top_share_button")
+                        onClick = onOpenMenuClick,
+                        modifier = Modifier.testTag("home_menu_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Launch,
-                            contentDescription = stringResource(R.string.cd_share),
-                            tint = orangeAccent,
-                            modifier = Modifier.size(26.dp)
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = stringResource(R.string.cd_open_menu),
+                            tint = greenAccent,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
+                    Spacer(Modifier.width(4.dp))
+                    ExtractorBrandEmblem(
+                        color = greenAccent,
+                        cutoutColor = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                        size = 30.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.home_header_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = greenAccent,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    )
                 }
             }
 
@@ -201,13 +190,14 @@ fun HomeScreen(
                         .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val chipShape = RoundedCornerShape(14.dp)
                     Surface(
                         onClick = onArchiveMediaClick,
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, orangeAccent.copy(alpha = 0.45f)),
+                        shape = chipShape,
+                        color = Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
+                            .glassSurface(shape = chipShape, accent = orangeAccent)
                             .testTag("home_quick_media_card")
                     ) {
                         Row(
@@ -226,7 +216,7 @@ fun HomeScreen(
                                 text = stringResource(R.string.home_quick_media),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = orangeAccent,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -235,11 +225,11 @@ fun HomeScreen(
 
                     Surface(
                         onClick = onFormatsClick,
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, greenAccent.copy(alpha = 0.45f)),
+                        shape = chipShape,
+                        color = Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
+                            .glassSurface(shape = chipShape, accent = greenAccent)
                             .testTag("home_see_all_formats_button")
                     ) {
                         Row(
@@ -248,10 +238,10 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "${ArchiveFormat.entries.size} formatos suportados",
+                                text = stringResource(R.string.home_supported_formats_count, ArchiveFormat.entries.size),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = greenAccent,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -291,11 +281,13 @@ fun HomeScreen(
 
             if (recentHistory.isEmpty()) {
                 item {
+                    val emptyShape = RoundedCornerShape(16.dp)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = emptyShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = emptyShape)
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -335,14 +327,15 @@ private fun OperationOutlineCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cardShape = RoundedCornerShape(18.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(4.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.8.dp, accentColor),
+        shape = cardShape,
+        color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 96.dp)
+            .glassSurface(shape = cardShape, accent = accentColor, emphasized = true)
     ) {
         Row(
             modifier = Modifier
@@ -380,13 +373,14 @@ private fun HistoryOutlineRow(
         else -> stringResource(R.string.op_inspected)
     }
 
+    val rowShape = RoundedCornerShape(16.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = rowShape,
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
+            .glassSurface(shape = rowShape)
             .testTag("history_item_card_${item.id}")
     ) {
         Row(
@@ -406,14 +400,17 @@ private fun HistoryOutlineRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
+                val itemsLabel = if (item.itemCount > 0) {
+                    pluralStringResource(R.plurals.items_count_plural, item.itemCount, item.itemCount)
+                } else null
                 Text(
                     text = buildString {
                         append(opLabel)
                         append(" · ")
                         append(FormatUtils.formatBytes(item.sizeBytes))
-                        if (item.itemCount > 0) {
+                        if (itemsLabel != null) {
                             append(" · ")
-                            append("${item.itemCount} itens")
+                            append(itemsLabel)
                         }
                         append(" · ")
                         append(FormatUtils.formatRelativeTime(item.timestampMillis))

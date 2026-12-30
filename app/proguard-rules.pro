@@ -26,3 +26,6 @@
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 -keep class com.github.junrar.** { *; }
+
+# zip4j (encrypted ZIP AES-256 / ZipCrypto support)
+-keep class net.lingala.zip4j.** { *; }

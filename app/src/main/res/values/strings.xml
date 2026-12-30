@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Zip Rar Extractor</string>
+    <string name="home_header_title">Extrator de arquivos Zip e Rar</string>
     <string name="app_tagline">Estúdio de Compactação</string>
 
     <!-- Navigation & Drawer -->
@@ -112,7 +113,7 @@
     <string name="about_body">Todo o processamento acontece localmente no seu aparelho, garantindo velocidade e total privacidade dos seus dados.</string>
     <string name="about_share_app">Indicar app</string>
     <string name="about_rate_app">Enviar comentário</string>
-    <string name="about_privacy_chip">100% offline · Sem envio para nuvem</string>
+    <string name="about_privacy_chip">100% off-line · Sem envio para a nuvem</string>
 
     <!-- Common / Errors -->
     <string name="cd_back">Voltar</string>
@@ -136,4 +137,55 @@
     <string name="op_created">Criado</string>
     <string name="op_inspected">Inspecionado</string>
     <string name="single_file_warning">Este formato só aceita 1 arquivo. Escolha ZIP, 7Z ou TAR.GZ para empacotar vários itens.</string>
+
+    <!-- Password Protection -->
+    <string name="create_password_label">Senha (opcional)</string>
+    <string name="create_password_placeholder">Proteger com AES-256</string>
+    <string name="create_password_hint">Criação com senha disponível no formato ZIP (AES-256).</string>
+    <string name="create_password_format_warning">Para criar arquivo com senha, selecione o formato ZIP ou limpe o campo de senha.</string>
+    <string name="cd_show_password">Mostrar senha</string>
+    <string name="cd_hide_password">Ocultar senha</string>
+    <string name="badge_encrypted">Protegido por senha</string>
+    <string name="password_dialog_title">Arquivo protegido</string>
+    <string name="password_dialog_body">Digite a senha para acessar \"%1$s\".</string>
+    <string name="password_dialog_hint">Senha</string>
+    <string name="password_dialog_confirm">Desbloquear</string>
+    <string name="password_dialog_cancel">Cancelar</string>
+    <string name="password_dialog_empty_error">Digite a senha para continuar.</string>
+    <string name="password_dialog_wrong_error">Senha incorreta. Tente novamente.</string>
+
+    <!-- Centralized labels & messages -->
+    <string name="drawer_theme_label">Tema</string>
+    <string name="home_supported_formats_count">%1$d formatos suportados</string>
+    <string name="inspector_analyzing">Analisando pacote…</string>
+    <string name="inspector_entry_folder">Pasta</string>
+    <string name="metric_compressed">COMPACTADO</string>
+    <string name="metric_extracted">EXTRAÍDO</string>
+    <string name="metric_savings">ECONOMIA</string>
+    <string name="metric_files">ARQUIVOS</string>
+    <string name="metric_size">TAMANHO</string>
+    <string name="metric_time">TEMPO</string>
+    <string name="create_add_files_sub">Qualquer tipo</string>
+    <string name="create_add_media_sub">Fotos e vídeos</string>
+    <string name="create_add_folder_sub">Diretório</string>
+    <string name="create_output_label">SAÍDA</string>
+    <string name="create_total_original">Total original: %1$s</string>
+    <string name="msg_empty_folder">A pasta selecionada está vazia.</string>
+    <string name="msg_no_files_to_extract">Nenhum arquivo encontrado para extrair.</string>
+    <string name="msg_temp_ready_to_share">Área temporária pronta para envio</string>
+    <string name="msg_invalid_archive">Formato inválido ou arquivo corrompido.</string>
+    <string name="msg_extract_failed">Falha na extração</string>
+    <string name="msg_compress_failed">Erro ao compactar</string>
+    <string name="msg_extract_error">Erro ao extrair</string>
+    <string name="msg_feedback_body">Comentário sobre o Zip Rar Extractor:\n\n</string>
+
+    <!-- Plurals (pt-BR) -->
+    <plurals name="items_count_plural">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d itens</item>
+    </plurals>
+    <plurals name="search_results_plural">
+        <item quantity="one">%1$d resultado</item>
+        <item quantity="other">%1$d resultados</item>
+    </plurals>
 </resources>

@@ -44,6 +44,7 @@ documentfile = "1.0.1"
 commonsCompress = "1.21"
 xz = "1.9"
 junrar = "7.5.5"
+zip4j = "2.11.5"
 
 
 [libraries]
@@ -102,6 +103,7 @@ androidx-documentfile = { group = "androidx.documentfile", name = "documentfile"
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
+zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 
 
 [plugins]

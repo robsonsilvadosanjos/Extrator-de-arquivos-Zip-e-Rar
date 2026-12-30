@@ -10,28 +10,37 @@ import androidx.core.content.FileProvider
 import com.example.R
 import java.io.File
 import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object FormatUtils {
-    private val sizeDecimal = DecimalFormat("0.#")
-    private val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("pt-BR"))
+    private val ptBrLocale: Locale = Locale.forLanguageTag("pt-BR")
+    private val sizeDecimal = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat =
+            DecimalFormat("0.#", DecimalFormatSymbols(ptBrLocale))
+    }
+    private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("dd/MM/yyyy HH:mm", ptBrLocale)
+    }
 
     fun formatBytes(bytes: Long): String {
         if (bytes < 0) return "—"
         if (bytes < 1024) return "$bytes B"
+        val fmt = sizeDecimal.get() ?: return "$bytes B"
         val kb = bytes / 1024.0
-        if (kb < 1024) return "${sizeDecimal.format(kb)} KB"
+        if (kb < 1024) return "${fmt.format(kb)} KB"
         val mb = kb / 1024.0
-        if (mb < 1024) return "${sizeDecimal.format(mb)} MB"
+        if (mb < 1024) return "${fmt.format(mb)} MB"
         val gb = mb / 1024.0
-        return "${sizeDecimal.format(gb)} GB"
+        return "${fmt.format(gb)} GB"
     }
 
     fun formatDate(millis: Long): String {
         if (millis <= 0L) return ""
-        return dateFormat.format(Date(millis))
+        return dateFormat.get()?.format(Date(millis)).orEmpty()
     }
 
     fun formatRelativeTime(millis: Long): String {
@@ -188,7 +197,7 @@ object FormatUtils {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.msg_feedback_subject))
-            putExtra(Intent.EXTRA_TEXT, "Comentário sobre o Zip Rar Extractor:\n\n")
+            putExtra(Intent.EXTRA_TEXT, context.getString(R.string.msg_feedback_body))
         }
         runCatching {
             context.startActivity(Intent.createChooser(intent, context.getString(R.string.about_rate_app)))

@@ -23,13 +23,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Share
@@ -48,6 +52,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +64,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -64,6 +75,8 @@ import com.example.data.model.CompressionLevel
 import com.example.ui.components.FileTypeIconBox
 import com.example.ui.components.FormatBadge
 import com.example.ui.theme.accentColor
+import com.example.ui.theme.glassBarBrush
+import com.example.ui.theme.glassSurface
 import com.example.ui.viewmodel.CreateUiState
 import com.example.util.FormatUtils
 
@@ -77,6 +90,7 @@ fun CreateArchiveScreen(
     onRemoveItem: (android.net.Uri) -> Unit,
     onClearAll: () -> Unit,
     onNameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
     onFormatSelect: (ArchiveFormat) -> Unit,
     onCompressionSelect: (CompressionLevel) -> Unit,
     onSaveClick: () -> Unit,
@@ -84,6 +98,7 @@ fun CreateArchiveScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    var passwordVisible by remember { mutableStateOf(false) }
 
     val orangeAccent = MaterialTheme.colorScheme.secondary
     val greenAccent = MaterialTheme.colorScheme.primary
@@ -93,7 +108,10 @@ fun CreateArchiveScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        Surface(
+            color = Color.Transparent,
+            modifier = Modifier.background(glassBarBrush())
+        ) {
             Column {
                 Row(
                     modifier = Modifier
@@ -116,7 +134,7 @@ fun CreateArchiveScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
 
@@ -144,7 +162,7 @@ fun CreateArchiveScreen(
                     ) {
                         SourceOutlineCard(
                             title = stringResource(R.string.create_add_files),
-                            subtitle = "Qualquer tipo",
+                            subtitle = stringResource(R.string.create_add_files_sub),
                             icon = Icons.Outlined.AttachFile,
                             tint = orangeAccent,
                             onClick = onAddFilesClick,
@@ -154,7 +172,7 @@ fun CreateArchiveScreen(
                         )
                         SourceOutlineCard(
                             title = stringResource(R.string.create_add_media),
-                            subtitle = "Fotos e vídeos",
+                            subtitle = stringResource(R.string.create_add_media_sub),
                             icon = Icons.Outlined.PhotoLibrary,
                             tint = orangeAccent,
                             onClick = onAddMediaClick,
@@ -164,7 +182,7 @@ fun CreateArchiveScreen(
                         )
                         SourceOutlineCard(
                             title = stringResource(R.string.create_add_folder),
-                            subtitle = "Diretório",
+                            subtitle = stringResource(R.string.create_add_folder_sub),
                             icon = Icons.Outlined.CreateNewFolder,
                             tint = greenAccent,
                             onClick = onAddFolderClick,
@@ -177,10 +195,15 @@ fun CreateArchiveScreen(
 
                 // Step 2: Output Configuration Card
                 item {
+                    val configShape = RoundedCornerShape(18.dp)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.5.dp, orangeAccent.copy(alpha = 0.7f))
+                        shape = configShape,
+                        color = Color.Transparent,
+                        modifier = Modifier.glassSurface(
+                            shape = configShape,
+                            accent = orangeAccent,
+                            emphasized = true
+                        )
                     ) {
                         Column(
                             modifier = Modifier
@@ -189,8 +212,8 @@ fun CreateArchiveScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -199,7 +222,7 @@ fun CreateArchiveScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "SAÍDA",
+                                        text = stringResource(R.string.create_output_label),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -244,17 +267,18 @@ fun CreateArchiveScreen(
                                     items(ArchiveFormat.creatableFormats, key = { it.id }) { format ->
                                         val isSelected = state.selectedFormat == format
                                         val accent = format.accentColor()
+                                        val formatShape = RoundedCornerShape(12.dp)
                                         Surface(
                                             onClick = { onFormatSelect(format) },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isSelected) accent.copy(alpha = 0.12f)
-                                            else MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.8.dp else 1.dp,
-                                                color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
-                                            ),
+                                            shape = formatShape,
+                                            color = Color.Transparent,
                                             modifier = Modifier
                                                 .width(134.dp)
+                                                .glassSurface(
+                                                    shape = formatShape,
+                                                    accent = if (isSelected) accent else null,
+                                                    emphasized = isSelected
+                                                )
                                                 .testTag("format_chip_${format.id}")
                                         ) {
                                             Column(
@@ -310,6 +334,56 @@ fun CreateArchiveScreen(
                                     }
                                 }
                             }
+
+                            OutlinedTextField(
+                                value = state.password,
+                                onValueChange = onPasswordChange,
+                                label = { Text(stringResource(R.string.create_password_label)) },
+                                placeholder = { Text(stringResource(R.string.create_password_placeholder)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = if (state.passwordFormatConflict) MaterialTheme.colorScheme.error
+                                        else if (state.password.isNotEmpty()) orangeAccent
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("create_password_toggle_visibility")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff
+                                            else Icons.Outlined.Visibility,
+                                            contentDescription = stringResource(
+                                                if (passwordVisible) R.string.cd_hide_password
+                                                else R.string.cd_show_password
+                                            )
+                                        )
+                                    }
+                                },
+                                supportingText = {
+                                    Text(
+                                        text = stringResource(
+                                            if (state.passwordFormatConflict) R.string.create_password_format_warning
+                                            else R.string.create_password_hint
+                                        ),
+                                        color = if (state.passwordFormatConflict) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                isError = state.passwordFormatConflict,
+                                singleLine = true,
+                                visualTransformation = if (passwordVisible) VisualTransformation.None
+                                else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("create_password_input")
+                            )
 
                             AnimatedVisibility(visible = !state.selectedFormat.supportsMultipleFiles) {
                                 Surface(
@@ -400,7 +474,10 @@ fun CreateArchiveScreen(
                             )
                             if (state.selectedItems.isNotEmpty()) {
                                 Text(
-                                    text = "Total original: ${FormatUtils.formatBytes(state.totalSizeBytes)}",
+                                    text = stringResource(
+                                        R.string.create_total_original,
+                                        FormatUtils.formatBytes(state.totalSizeBytes)
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -416,11 +493,13 @@ fun CreateArchiveScreen(
 
                 if (state.selectedItems.isEmpty()) {
                     item {
+                        val emptyShape = RoundedCornerShape(16.dp)
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            color = Color.Transparent,
+                            shape = emptyShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassSurface(shape = emptyShape)
                         ) {
                             Text(
                                 text = stringResource(R.string.create_empty_items),
@@ -432,11 +511,13 @@ fun CreateArchiveScreen(
                     }
                 } else {
                     items(state.selectedItems, key = { it.uri.toString() }) { item ->
+                        val itemShape = RoundedCornerShape(14.dp)
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = itemShape,
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassSurface(shape = itemShape)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -485,12 +566,12 @@ private fun SourceOutlineCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cardShape = RoundedCornerShape(16.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, tint),
-        modifier = modifier
+        shape = cardShape,
+        color = Color.Transparent,
+        modifier = modifier.glassSurface(shape = cardShape, accent = tint, emphasized = true)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

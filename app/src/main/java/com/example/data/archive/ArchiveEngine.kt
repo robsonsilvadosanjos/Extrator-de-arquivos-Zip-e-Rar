@@ -43,15 +43,29 @@ import org.apache.commons.compress.compressors.lzma.LZMACompressorInputStream
 import org.apache.commons.compress.compressors.lzma.LZMACompressorOutputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import net.lingala.zip4j.ZipFile as Zip4jFile
+import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel as Zip4jCompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
+import org.apache.commons.compress.PasswordRequiredException
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+class ArchivePasswordRequiredException(
+    message: String,
+    val wrongPassword: Boolean = false
+) : Exception(message)
 
 class ArchiveEngine(private val context: Context) {
 
@@ -155,7 +169,7 @@ class ArchiveEngine(private val context: Context) {
         return ArchiveFormat.ZIP
     }
 
-    suspend fun inspectArchive(uri: Uri): ArchiveInspection = withContext(Dispatchers.IO) {
+    suspend fun inspectArchive(uri: Uri, password: String? = null): ArchiveInspection = withContext(Dispatchers.IO) {
         val displayName = FormatUtils.queryDisplayName(context, uri)
         val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
         val format = detectFormatByMagic(uri, displayName, mimeType)
@@ -174,39 +188,85 @@ class ArchiveEngine(private val context: Context) {
         }
 
         val entries = mutableListOf<ArchiveEntry>()
+        var isEncrypted = false
         when (format) {
             ArchiveFormat.ZIP -> {
                 val directFile = if (uri.scheme == "file") uri.path?.let { File(it) }?.takeIf(File::exists) else null
                 val tempFile = if (directFile == null) copyUriToTempFile(uri, "zip") else null
                 val zipFileToRead = directFile ?: tempFile!!
                 try {
-                    val readWithCentralDir = runCatching {
-                        ZipFile(zipFileToRead).use { zf ->
-                            val en = zf.entries
-                            while (en.hasMoreElements()) {
+                    val readWithZip4j = runCatching {
+                        val zf = if (password.isNullOrEmpty()) {
+                            Zip4jFile(zipFileToRead)
+                        } else {
+                            Zip4jFile(zipFileToRead, password.toCharArray())
+                        }
+                        zf.use { zip4j ->
+                            val headers = zip4j.fileHeaders
+                            isEncrypted = zip4j.isEncrypted || headers.any { it.isEncrypted }
+                            for (header in headers) {
                                 currentCoroutineContext().ensureActive()
-                                val e = en.nextElement()
-                                val clean = FormatUtils.sanitizeEntryPath(e.name ?: "")
+                                val clean = FormatUtils.sanitizeEntryPath(header.fileName ?: "")
                                 if (clean.isEmpty()) continue
                                 entries.add(
                                     ArchiveEntry(
                                         fullPath = clean,
                                         name = FormatUtils.baseNameOf(clean),
                                         parentPath = FormatUtils.parentDirOf(clean),
-                                        isDirectory = e.isDirectory,
-                                        sizeBytes = if (e.isDirectory) 0L else e.size.coerceAtLeast(0L),
-                                        compressedSizeBytes = if (e.isDirectory) 0L else e.compressedSize.coerceAtLeast(0L),
-                                        lastModifiedMillis = runCatching { e.lastModifiedDate?.time ?: 0L }.getOrDefault(0L)
+                                        isDirectory = header.isDirectory,
+                                        sizeBytes = if (header.isDirectory) 0L else header.uncompressedSize.coerceAtLeast(0L),
+                                        compressedSizeBytes = if (header.isDirectory) 0L else header.compressedSize.coerceAtLeast(0L),
+                                        lastModifiedMillis = header.lastModifiedTimeEpoch.coerceAtLeast(0L)
                                     )
                                 )
                             }
                         }
                     }
-                    if (readWithCentralDir.isFailure) {
+                    if (readWithZip4j.isFailure) {
+                        val err = readWithZip4j.exceptionOrNull()
+                        if (err is ZipException && isWrongPasswordError(err)) {
+                            throw ArchivePasswordRequiredException(
+                                message = if (password.isNullOrEmpty()) {
+                                    "Este arquivo ZIP está protegido por senha."
+                                } else {
+                                    "Senha incorreta."
+                                },
+                                wrongPassword = !password.isNullOrEmpty()
+                            )
+                        }
                         entries.clear()
-                        openInput(uri).use { raw ->
-                            ZipArchiveInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { zis ->
-                                collectEntriesFromStream(zis, entries)
+                        isEncrypted = false
+                        val readWithCentralDir = runCatching {
+                            ZipFile(zipFileToRead).use { zf ->
+                                val en = zf.entries
+                                while (en.hasMoreElements()) {
+                                    currentCoroutineContext().ensureActive()
+                                    val e = en.nextElement()
+                                    if (e.generalPurposeBit.usesEncryption()) {
+                                        isEncrypted = true
+                                    }
+                                    val clean = FormatUtils.sanitizeEntryPath(e.name ?: "")
+                                    if (clean.isEmpty()) continue
+                                    entries.add(
+                                        ArchiveEntry(
+                                            fullPath = clean,
+                                            name = FormatUtils.baseNameOf(clean),
+                                            parentPath = FormatUtils.parentDirOf(clean),
+                                            isDirectory = e.isDirectory,
+                                            sizeBytes = if (e.isDirectory) 0L else e.size.coerceAtLeast(0L),
+                                            compressedSizeBytes = if (e.isDirectory) 0L else e.compressedSize.coerceAtLeast(0L),
+                                            lastModifiedMillis = runCatching { e.lastModifiedDate?.time ?: 0L }.getOrDefault(0L)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        if (readWithCentralDir.isFailure) {
+                            entries.clear()
+                            openInput(uri).use { raw ->
+                                ZipArchiveInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { zis ->
+                                    collectEntriesFromStream(zis, entries)
+                                }
                             }
                         }
                     }
@@ -257,12 +317,22 @@ class ArchiveEngine(private val context: Context) {
                 }
             }
             ArchiveFormat.SEVEN_Z -> {
-                val temp = copyUriToTempFile(uri, "7z")
+                val directFile = if (uri.scheme == "file") uri.path?.let { File(it) }?.takeIf(File::exists) else null
+                val temp = if (directFile == null) copyUriToTempFile(uri, "7z") else null
+                val sevenZFile = directFile ?: temp!!
                 try {
-                    SevenZFile(temp).use { sz ->
+                    val openSevenZ = if (password.isNullOrEmpty()) {
+                        SevenZFile(sevenZFile)
+                    } else {
+                        SevenZFile(sevenZFile, password.toCharArray())
+                    }
+                    openSevenZ.use { sz ->
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val e = sz.nextEntry ?: break
+                            if (e.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true) {
+                                isEncrypted = true
+                            }
                             val clean = FormatUtils.sanitizeEntryPath(e.name ?: "")
                             if (clean.isEmpty()) continue
                             entries.add(
@@ -278,8 +348,22 @@ class ArchiveEngine(private val context: Context) {
                             )
                         }
                     }
+                } catch (e: PasswordRequiredException) {
+                    throw ArchivePasswordRequiredException(
+                        message = if (password.isNullOrEmpty()) {
+                            "Este arquivo 7Z está protegido por senha."
+                        } else {
+                            "Senha incorreta."
+                        },
+                        wrongPassword = !password.isNullOrEmpty()
+                    )
+                } catch (e: Exception) {
+                    if (!password.isNullOrEmpty() && isLikelySevenZWrongPassword(e)) {
+                        throw ArchivePasswordRequiredException("Senha incorreta.", wrongPassword = true)
+                    }
+                    throw e
                 } finally {
-                    temp.delete()
+                    temp?.delete()
                 }
             }
             ArchiveFormat.RAR -> {
@@ -374,15 +458,20 @@ class ArchiveEngine(private val context: Context) {
             archiveSizeBytes = archiveSize,
             totalUncompressedBytes = totalUncompressed,
             entries = sortedEntries,
-            isLimitedInfoOnly = false
+            isLimitedInfoOnly = false,
+            isEncrypted = isEncrypted
         )
     }
 
     suspend fun extractToCache(
         inspection: ArchiveInspection,
         selectedPaths: Set<String>? = null,
+        password: String? = null,
         onProgress: (OperationProgress) -> Unit
     ): List<File> = withContext(Dispatchers.IO) {
+        if (inspection.isEncrypted && password.isNullOrEmpty()) {
+            throw ArchivePasswordRequiredException("Este arquivo está protegido por senha.", wrongPassword = false)
+        }
         val baseDir = ensureDir(File(context.cacheDir, "shared_extracted"))
         // Keep cache neat by removing sessions older than 1 hour
         baseDir.listFiles()?.forEach { child ->
@@ -394,36 +483,46 @@ class ArchiveEngine(private val context: Context) {
         val sessionCanonicalPrefix = sessionDir.canonicalPath + File.separator
         val extractedFiles = mutableListOf<File>()
 
-        extractInternal(
-            inspection = inspection,
-            selectedPaths = selectedPaths,
-            outputWriter = { cleanPath, isDir, copyBody ->
-                val targetFile = File(sessionDir, cleanPath)
-                val targetCanonical = targetFile.canonicalPath
-                if (targetCanonical != sessionDir.canonicalPath && !targetCanonical.startsWith(sessionCanonicalPrefix)) {
-                    return@extractInternal // Block zip-slip traversal
-                }
-                if (isDir) {
-                    targetFile.mkdirs()
-                } else {
-                    targetFile.parentFile?.mkdirs()
-                    BufferedOutputStream(FileOutputStream(targetFile), IO_BUFFER_SIZE).use { buffered ->
-                        copyBody(buffered)
+        try {
+            extractInternal(
+                inspection = inspection,
+                selectedPaths = selectedPaths,
+                password = password,
+                outputWriter = { cleanPath, isDir, copyBody ->
+                    val targetFile = File(sessionDir, cleanPath)
+                    val targetCanonical = targetFile.canonicalPath
+                    if (targetCanonical != sessionDir.canonicalPath && !targetCanonical.startsWith(sessionCanonicalPrefix)) {
+                        return@extractInternal // Block zip-slip traversal
                     }
-                    extractedFiles.add(targetFile)
-                }
-            },
-            onProgress = onProgress
-        )
-        extractedFiles
+                    if (isDir) {
+                        targetFile.mkdirs()
+                    } else {
+                        targetFile.parentFile?.mkdirs()
+                        BufferedOutputStream(FileOutputStream(targetFile), IO_BUFFER_SIZE).use { buffered ->
+                            copyBody(buffered)
+                        }
+                        extractedFiles.add(targetFile)
+                    }
+                },
+                onProgress = onProgress
+            )
+            extractedFiles
+        } catch (t: Throwable) {
+            sessionDir.deleteRecursively()
+            throw t
+        }
     }
 
     suspend fun extractToTreeUri(
         inspection: ArchiveInspection,
         treeUri: Uri,
         selectedPaths: Set<String>? = null,
+        password: String? = null,
         onProgress: (OperationProgress) -> Unit
     ): Int = withContext(Dispatchers.IO) {
+        if (inspection.isEncrypted && password.isNullOrEmpty()) {
+            throw ArchivePasswordRequiredException("Este arquivo está protegido por senha.", wrongPassword = false)
+        }
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw IllegalStateException("Pasta de destino inacessível.")
         val baseFolderName = inspection.displayName
@@ -451,6 +550,7 @@ class ArchiveEngine(private val context: Context) {
         extractInternal(
             inspection = inspection,
             selectedPaths = selectedPaths,
+            password = password,
             outputWriter = { cleanPath, isDir, copyBody ->
                 if (isDir) {
                     getOrCreateDir(cleanPath)
@@ -462,9 +562,17 @@ class ArchiveEngine(private val context: Context) {
                     val doc = parentDoc.createFile(mime, fileName)
                         ?: throw IllegalStateException("Não foi possível criar o arquivo '$fileName'.")
                     val rawOut = context.contentResolver.openOutputStream(doc.uri)
-                        ?: throw IllegalStateException("Erro ao gravar '$fileName'.")
-                    BufferedOutputStream(rawOut, IO_BUFFER_SIZE).use { buffered ->
-                        copyBody(buffered)
+                        ?: run {
+                            doc.delete()
+                            throw IllegalStateException("Erro ao gravar '$fileName'.")
+                        }
+                    try {
+                        BufferedOutputStream(rawOut, IO_BUFFER_SIZE).use { buffered ->
+                            copyBody(buffered)
+                        }
+                    } catch (t: Throwable) {
+                        doc.delete()
+                        throw t
                     }
                     count++
                 }
@@ -479,12 +587,13 @@ class ArchiveEngine(private val context: Context) {
         outputUri: Uri,
         format: ArchiveFormat,
         level: CompressionLevel,
+        password: String? = null,
         onProgress: (OperationProgress) -> Unit
     ): Long = withContext(Dispatchers.IO) {
         val out = context.contentResolver.openOutputStream(outputUri, "wt")
             ?: throw IllegalStateException("Não foi possível criar o arquivo de destino.")
         out.use { rawOut ->
-            writeArchiveInternal(items, rawOut, format, level, onProgress)
+            writeArchiveInternal(items, rawOut, format, level, password, onProgress)
         }
         FormatUtils.querySizeBytes(context, outputUri).coerceAtLeast(0L)
     }
@@ -494,6 +603,7 @@ class ArchiveEngine(private val context: Context) {
         archiveName: String,
         format: ArchiveFormat,
         level: CompressionLevel,
+        password: String? = null,
         onProgress: (OperationProgress) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val outDir = ensureDir(File(context.cacheDir, "shared_archives"))
@@ -507,10 +617,15 @@ class ArchiveEngine(private val context: Context) {
         val ext = format.primaryExtension
         val fileName = if (cleanBase.lowercase().endsWith(".$ext")) cleanBase else "$cleanBase.$ext"
         val outFile = File(outDir, fileName)
-        BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_SIZE).use { bos ->
-            writeArchiveInternal(items, bos, format, level, onProgress)
+        try {
+            BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_SIZE).use { bos ->
+                writeArchiveInternal(items, bos, format, level, password, onProgress)
+            }
+            outFile
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
         }
-        outFile
     }
 
     suspend fun collectFolderItems(treeUri: Uri): List<SelectedSourceItem> = withContext(Dispatchers.IO) {
@@ -545,9 +660,13 @@ class ArchiveEngine(private val context: Context) {
         outputStream: OutputStream,
         format: ArchiveFormat,
         level: CompressionLevel,
+        password: String?,
         onProgress: (OperationProgress) -> Unit
     ) {
         if (items.isEmpty()) throw IllegalArgumentException("Selecione ao menos um arquivo.")
+        if (!password.isNullOrEmpty() && format != ArchiveFormat.ZIP) {
+            throw IllegalArgumentException("Proteção por senha está disponível apenas para arquivos ZIP (AES-256).")
+        }
         val totalItems = items.size
         val totalBytes = items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
         var processedItems = 0
@@ -564,21 +683,59 @@ class ArchiveEngine(private val context: Context) {
 
         when (format) {
             ArchiveFormat.ZIP -> {
-                ZipOutputStream(BufferedOutputStream(outputStream, IO_BUFFER_SIZE)).use { zos ->
-                    zos.setLevel(level.zipLevel)
-                    for (item in items) {
-                        currentCoroutineContext().ensureActive()
-                        emitProgress(OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes))
-                        zos.putNextEntry(ZipEntry(item.relativeName))
-                        openInput(item.uri).use { input ->
-                            processedBytes += copyWithCancel(input, zos)
+                if (!password.isNullOrEmpty()) {
+                    val tempOut = File(ensureDir(File(context.cacheDir, "inspect_temp")), "enc_${System.nanoTime()}.zip")
+                    try {
+                        val zip4jLevel = when (level) {
+                            CompressionLevel.FAST -> Zip4jCompressionLevel.FAST
+                            CompressionLevel.NORMAL -> Zip4jCompressionLevel.NORMAL
+                            CompressionLevel.MAX -> Zip4jCompressionLevel.ULTRA
                         }
-                        zos.closeEntry()
-                        processedItems++
-                        emitProgress(
-                            OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes),
-                            force = processedItems == totalItems
-                        )
+                        Zip4jFile(tempOut, password.toCharArray()).use { zf ->
+                            for (item in items) {
+                                currentCoroutineContext().ensureActive()
+                                emitProgress(OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes))
+                                val params = ZipParameters().apply {
+                                    fileNameInZip = item.relativeName
+                                    isEncryptFiles = true
+                                    encryptionMethod = EncryptionMethod.AES
+                                    aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                                    compressionMethod = CompressionMethod.DEFLATE
+                                    compressionLevel = zip4jLevel
+                                }
+                                openInput(item.uri).use { input ->
+                                    zf.addStream(input, params)
+                                }
+                                processedBytes += item.sizeBytes.coerceAtLeast(0L)
+                                processedItems++
+                                emitProgress(
+                                    OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes),
+                                    force = processedItems == totalItems
+                                )
+                            }
+                        }
+                        FileInputStream(tempOut).use { fis -> copyWithCancel(fis, outputStream) }
+                        outputStream.flush()
+                    } finally {
+                        tempOut.delete()
+                    }
+                } else {
+                    ZipOutputStream(BufferedOutputStream(outputStream, IO_BUFFER_SIZE)).use { zos ->
+                        zos.setLevel(level.zipLevel)
+                        for (item in items) {
+                            currentCoroutineContext().ensureActive()
+                            emitProgress(OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes))
+                            zos.putNextEntry(ZipEntry(item.relativeName))
+                            openInput(item.uri).use { input ->
+                                processedBytes += copyWithCancel(input, zos)
+                            }
+                            zos.closeEntry()
+                            processedItems++
+                            emitProgress(
+                                OperationProgress(false, item.relativeName, processedItems, totalItems, processedBytes, totalBytes),
+                                force = processedItems == totalItems
+                            )
+                        }
                     }
                 }
             }
@@ -731,6 +888,7 @@ class ArchiveEngine(private val context: Context) {
     private suspend fun extractInternal(
         inspection: ArchiveInspection,
         selectedPaths: Set<String>?,
+        password: String?,
         outputWriter: (cleanPath: String, isDir: Boolean, copyBody: (OutputStream) -> Unit) -> Unit,
         onProgress: (OperationProgress) -> Unit
     ) {
@@ -784,8 +942,84 @@ class ArchiveEngine(private val context: Context) {
 
         when (inspection.format) {
             ArchiveFormat.ZIP -> {
-                openInput(inspection.sourceUri).use { raw ->
-                    ZipArchiveInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { extractFromStream(it) }
+                if (inspection.isEncrypted || !password.isNullOrEmpty()) {
+                    val directFile = if (inspection.sourceUri.scheme == "file") {
+                        inspection.sourceUri.path?.let { File(it) }?.takeIf(File::exists)
+                    } else null
+                    val temp = if (directFile == null) copyUriToTempFile(inspection.sourceUri, "zip") else null
+                    val zipFileToRead = directFile ?: temp!!
+                    try {
+                        val zf = if (password.isNullOrEmpty()) {
+                            Zip4jFile(zipFileToRead)
+                        } else {
+                            Zip4jFile(zipFileToRead, password.toCharArray())
+                        }
+                        zf.use { zip4j ->
+                            if (zip4j.isEncrypted && password.isNullOrEmpty()) {
+                                throw ArchivePasswordRequiredException(
+                                    "Este arquivo ZIP está protegido por senha.",
+                                    wrongPassword = false
+                                )
+                            }
+                            val buf = ByteArray(IO_BUFFER_SIZE)
+                            for (header in zip4j.fileHeaders) {
+                                val ctx = currentCoroutineContext()
+                                ctx.ensureActive()
+                                val clean = FormatUtils.sanitizeEntryPath(header.fileName ?: "")
+                                if (clean.isEmpty() || !shouldExtract(clean)) continue
+                                if (header.isEncrypted && password.isNullOrEmpty()) {
+                                    throw ArchivePasswordRequiredException(
+                                        "Este arquivo ZIP está protegido por senha.",
+                                        wrongPassword = false
+                                    )
+                                }
+                                emitProgress(OperationProgress(true, clean, processedItems, targetTotal, processedBytes, totalBytes))
+                                if (header.isDirectory) {
+                                    outputWriter(clean, true) { }
+                                } else {
+                                    zip4j.getInputStream(header).use { input ->
+                                        outputWriter(clean, false) { out ->
+                                            while (true) {
+                                                ctx.ensureActive()
+                                                val r = input.read(buf)
+                                                if (r <= 0) break
+                                                out.write(buf, 0, r)
+                                                processedBytes += r
+                                            }
+                                        }
+                                    }
+                                    processedItems++
+                                    emitProgress(
+                                        OperationProgress(true, clean, processedItems, targetTotal, processedBytes, totalBytes),
+                                        force = processedItems == targetTotal
+                                    )
+                                }
+                            }
+                        }
+                    } catch (e: ZipException) {
+                        if (isWrongPasswordError(e, hasPassword = !password.isNullOrEmpty())) {
+                            throw ArchivePasswordRequiredException(
+                                message = if (password.isNullOrEmpty()) {
+                                    "Este arquivo ZIP está protegido por senha."
+                                } else {
+                                    "Senha incorreta."
+                                },
+                                wrongPassword = !password.isNullOrEmpty()
+                            )
+                        }
+                        throw e
+                    } catch (e: IOException) {
+                        if (!password.isNullOrEmpty() && isLikelyPasswordMessage(e.message)) {
+                            throw ArchivePasswordRequiredException("Senha incorreta.", wrongPassword = true)
+                        }
+                        throw e
+                    } finally {
+                        temp?.delete()
+                    }
+                } else {
+                    openInput(inspection.sourceUri).use { raw ->
+                        ZipArchiveInputStream(BufferedInputStream(raw, IO_BUFFER_SIZE)).use { extractFromStream(it) }
+                    }
                 }
             }
             ArchiveFormat.TAR -> {
@@ -825,9 +1059,18 @@ class ArchiveEngine(private val context: Context) {
                 }
             }
             ArchiveFormat.SEVEN_Z -> {
-                val temp = copyUriToTempFile(inspection.sourceUri, "7z")
+                val directFile = if (inspection.sourceUri.scheme == "file") {
+                    inspection.sourceUri.path?.let { File(it) }?.takeIf(File::exists)
+                } else null
+                val temp = if (directFile == null) copyUriToTempFile(inspection.sourceUri, "7z") else null
+                val sevenZFile = directFile ?: temp!!
                 try {
-                    SevenZFile(temp).use { sz ->
+                    val openSevenZ = if (password.isNullOrEmpty()) {
+                        SevenZFile(sevenZFile)
+                    } else {
+                        SevenZFile(sevenZFile, password.toCharArray())
+                    }
+                    openSevenZ.use { sz ->
                         val buf = ByteArray(IO_BUFFER_SIZE)
                         while (true) {
                             val ctx = currentCoroutineContext()
@@ -854,8 +1097,22 @@ class ArchiveEngine(private val context: Context) {
                             }
                         }
                     }
+                } catch (e: PasswordRequiredException) {
+                    throw ArchivePasswordRequiredException(
+                        message = if (password.isNullOrEmpty()) {
+                            "Este arquivo 7Z está protegido por senha."
+                        } else {
+                            "Senha incorreta."
+                        },
+                        wrongPassword = !password.isNullOrEmpty()
+                    )
+                } catch (e: Exception) {
+                    if (!password.isNullOrEmpty() && isLikelySevenZWrongPassword(e)) {
+                        throw ArchivePasswordRequiredException("Senha incorreta.", wrongPassword = true)
+                    }
+                    throw e
                 } finally {
-                    temp.delete()
+                    temp?.delete()
                 }
             }
             ArchiveFormat.RAR -> {
@@ -1023,6 +1280,39 @@ class ArchiveEngine(private val context: Context) {
             total += read
         }
         return total
+    }
+
+    private fun isWrongPasswordError(e: ZipException, hasPassword: Boolean = false): Boolean {
+        if (e.type == ZipException.Type.WRONG_PASSWORD) return true
+        if (hasPassword && e.type == ZipException.Type.CHECKSUM_MISMATCH) return true
+        return isLikelyPasswordMessage(e.message) || (hasPassword && isLikelyPasswordMessage(e.cause?.message))
+    }
+
+    private fun isLikelyPasswordMessage(message: String?): Boolean {
+        val m = message?.lowercase() ?: return false
+        return m.contains("wrong password") ||
+            m.contains("empty or null password") ||
+            m.contains("password") ||
+            m.contains("wrong mac") ||
+            m.contains("hmac") ||
+            m.contains("crc") ||
+            m.contains("bad padding")
+    }
+
+    private fun isLikelySevenZWrongPassword(e: Throwable): Boolean {
+        var current: Throwable? = e
+        while (current != null) {
+            if (current is PasswordRequiredException || current is javax.crypto.BadPaddingException) return true
+            val msg = current.message?.lowercase().orEmpty()
+            if (msg.contains("crc") || msg.contains("corrupt") || msg.contains("password") ||
+                msg.contains("padding") || msg.contains("xz") || msg.contains("lzma") ||
+                msg.contains("check failed") || msg.contains("compressed data is corrupt")
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     companion object {

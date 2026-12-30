@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.archive.ArchiveEngine
+import com.example.data.archive.ArchivePasswordRequiredException
 import com.example.data.db.ArchiveHistoryEntity
 import com.example.data.db.HistoryDatabase
 import com.example.data.model.ArchiveFormat
@@ -56,15 +57,31 @@ sealed interface InspectorUiState {
     data class Error(val message: String) : InspectorUiState
 }
 
+data class PasswordPromptState(
+    val displayName: String,
+    val errorMessage: String? = null
+)
+
+private sealed interface PendingPasswordAction {
+    data class Inspect(val uri: Uri) : PendingPasswordAction
+    data class RequestExtractDest(val selectedPaths: Set<String>?) : PendingPasswordAction
+    data class ExtractToTree(val treeUri: Uri, val selectedPaths: Set<String>?) : PendingPasswordAction
+    data class ExtractAndShare(val selectedPaths: Set<String>?, val openSingleWith: Boolean) : PendingPasswordAction
+}
+
 data class CreateUiState(
     val selectedItems: List<SelectedSourceItem> = emptyList(),
     val archiveName: String = "meu_pacote",
     val selectedFormat: ArchiveFormat = ArchiveFormat.ZIP,
-    val compressionLevel: CompressionLevel = CompressionLevel.NORMAL
+    val compressionLevel: CompressionLevel = CompressionLevel.NORMAL,
+    val password: String = ""
 ) {
     val totalSizeBytes: Long get() = selectedItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     val singleFileConflict: Boolean get() = !selectedFormat.supportsMultipleFiles && selectedItems.size > 1
-    val canBuild: Boolean get() = selectedItems.isNotEmpty() && !singleFileConflict && archiveName.isNotBlank()
+    val supportsPassword: Boolean get() = selectedFormat == ArchiveFormat.ZIP
+    val passwordFormatConflict: Boolean get() = password.isNotEmpty() && !supportsPassword
+    val canBuild: Boolean
+        get() = selectedItems.isNotEmpty() && !singleFileConflict && !passwordFormatConflict && archiveName.isNotBlank()
 }
 
 data class MainUiState(
@@ -73,7 +90,8 @@ data class MainUiState(
     val inspectorState: InspectorUiState = InspectorUiState.Closed,
     val createState: CreateUiState = CreateUiState(),
     val activeProgress: OperationProgress? = null,
-    val operationResult: OperationResult? = null
+    val operationResult: OperationResult? = null,
+    val passwordPrompt: PasswordPromptState? = null
 )
 
 sealed interface UiEvent {
@@ -106,6 +124,8 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     private var activeOperationJob: Job? = null
     private var inspectJob: Job? = null
     private var pendingExtractSelection: Set<String>? = null
+    private var activeArchivePassword: String? = null
+    private var pendingPasswordAction: PendingPasswordAction? = null
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
@@ -134,20 +154,28 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openArchiveUri(uri: Uri) {
+    fun openArchiveUri(uri: Uri, password: String? = null) {
         val ctx = getApplication<Application>()
         runCatching {
             ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val name = FormatUtils.queryDisplayName(ctx, uri)
+        if (password == null) {
+            activeArchivePassword = null
+        } else {
+            activeArchivePassword = password
+        }
         inspectJob?.cancel()
         _uiState.update { it.copy(inspectorState = InspectorUiState.Loading(name)) }
 
         inspectJob = viewModelScope.launch {
             try {
-                val inspection = engine.inspectArchive(uri)
+                val inspection = engine.inspectArchive(uri, password = password)
                 _uiState.update {
-                    it.copy(inspectorState = InspectorUiState.Ready(inspection = inspection))
+                    it.copy(
+                        inspectorState = InspectorUiState.Ready(inspection = inspection),
+                        passwordPrompt = null
+                    )
                 }
                 historyDao.insert(
                     ArchiveHistoryEntity(
@@ -162,11 +190,30 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                 )
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (pe: ArchivePasswordRequiredException) {
+                if (pe.wrongPassword) {
+                    activeArchivePassword = null
+                }
+                pendingPasswordAction = PendingPasswordAction.Inspect(uri)
+                _uiState.update {
+                    it.copy(
+                        inspectorState = InspectorUiState.Error(
+                            ctx.getString(
+                                if (pe.wrongPassword) R.string.password_dialog_wrong_error
+                                else R.string.badge_encrypted
+                            )
+                        ),
+                        passwordPrompt = PasswordPromptState(
+                            displayName = name,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         inspectorState = InspectorUiState.Error(
-                            e.localizedMessage ?: "Formato inválido ou arquivo corrompido."
+                            e.localizedMessage ?: ctx.getString(R.string.msg_invalid_archive)
                         )
                     )
                 }
@@ -176,7 +223,53 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeInspector() {
         inspectJob?.cancel()
-        _uiState.update { it.copy(inspectorState = InspectorUiState.Closed) }
+        activeArchivePassword = null
+        pendingPasswordAction = null
+        _uiState.update { it.copy(inspectorState = InspectorUiState.Closed, passwordPrompt = null) }
+    }
+
+    fun submitPassword(password: String) {
+        val ctx = getApplication<Application>()
+        if (password.isEmpty()) {
+            _uiState.update { state ->
+                val prompt = state.passwordPrompt ?: return@update state
+                state.copy(
+                    passwordPrompt = prompt.copy(
+                        errorMessage = ctx.getString(R.string.password_dialog_empty_error)
+                    )
+                )
+            }
+            return
+        }
+        val action = pendingPasswordAction
+        pendingPasswordAction = null
+        activeArchivePassword = password
+        _uiState.update { it.copy(passwordPrompt = null) }
+
+        when (action) {
+            is PendingPasswordAction.Inspect -> openArchiveUri(action.uri, password = password)
+            is PendingPasswordAction.RequestExtractDest -> {
+                pendingExtractSelection = action.selectedPaths
+                _events.tryEmit(UiEvent.RequestExtractDestination(action.selectedPaths))
+            }
+            is PendingPasswordAction.ExtractToTree -> {
+                pendingExtractSelection = action.selectedPaths
+                extractToDestinationTree(action.treeUri, overridePassword = password)
+            }
+            is PendingPasswordAction.ExtractAndShare -> {
+                extractAndShare(
+                    selectedPaths = action.selectedPaths,
+                    openSingleWith = action.openSingleWith,
+                    overridePassword = password
+                )
+            }
+            null -> Unit
+        }
+    }
+
+    fun dismissPasswordPrompt() {
+        pendingPasswordAction = null
+        _uiState.update { it.copy(passwordPrompt = null) }
     }
 
     fun navigateInspectorFolder(folderPath: String) {
@@ -243,24 +336,34 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     fun requestExtractToFolder(selectedOnly: Boolean) {
         val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
         val selection = if (selectedOnly && ready.selectedPaths.isNotEmpty()) ready.selectedPaths else null
+        if (ready.inspection.isEncrypted && activeArchivePassword.isNullOrEmpty()) {
+            pendingPasswordAction = PendingPasswordAction.RequestExtractDest(selection)
+            _uiState.update {
+                it.copy(passwordPrompt = PasswordPromptState(displayName = ready.inspection.displayName))
+            }
+            return
+        }
         pendingExtractSelection = selection
         _events.tryEmit(UiEvent.RequestExtractDestination(selection))
     }
 
-    fun extractToDestinationTree(treeUri: Uri) {
+    fun extractToDestinationTree(treeUri: Uri, overridePassword: String? = null) {
         val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
         val selection = pendingExtractSelection
         val ctx = getApplication<Application>()
         val started = System.currentTimeMillis()
         val destName = FormatUtils.queryDisplayName(ctx, treeUri)
+        val passwordToUse = overridePassword ?: activeArchivePassword
 
         activeOperationJob?.cancel()
         activeOperationJob = viewModelScope.launch {
+            var keepSelectionForRetry = false
             try {
                 val count = engine.extractToTreeUri(
                     inspection = ready.inspection,
                     treeUri = treeUri,
                     selectedPaths = selection,
+                    password = passwordToUse,
                     onProgress = { progress ->
                         _uiState.update { it.copy(activeProgress = progress) }
                     }
@@ -306,19 +409,54 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (pe: ArchivePasswordRequiredException) {
+                keepSelectionForRetry = true
+                if (pe.wrongPassword) activeArchivePassword = null
+                pendingPasswordAction = PendingPasswordAction.ExtractToTree(treeUri, selection)
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        passwordPrompt = PasswordPromptState(
+                            displayName = ready.inspection.displayName,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_error_generic, e.localizedMessage ?: "Falha na extração")))
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
+                        )
+                    )
+                )
             } finally {
-                pendingExtractSelection = null
+                if (!keepSelectionForRetry) {
+                    pendingExtractSelection = null
+                }
             }
         }
     }
 
-    fun extractAndShare(selectedPaths: Set<String>?, openSingleWith: Boolean = false) {
+    fun extractAndShare(
+        selectedPaths: Set<String>?,
+        openSingleWith: Boolean = false,
+        overridePassword: String? = null
+    ) {
         val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
         val ctx = getApplication<Application>()
         val started = System.currentTimeMillis()
+        val passwordToUse = overridePassword ?: activeArchivePassword
+
+        if (ready.inspection.isEncrypted && passwordToUse.isNullOrEmpty()) {
+            pendingPasswordAction = PendingPasswordAction.ExtractAndShare(selectedPaths, openSingleWith)
+            _uiState.update {
+                it.copy(passwordPrompt = PasswordPromptState(displayName = ready.inspection.displayName))
+            }
+            return
+        }
 
         activeOperationJob?.cancel()
         activeOperationJob = viewModelScope.launch {
@@ -326,6 +464,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                 val files = engine.extractToCache(
                     inspection = ready.inspection,
                     selectedPaths = selectedPaths,
+                    password = passwordToUse,
                     onProgress = { progress ->
                         _uiState.update { it.copy(activeProgress = progress) }
                     }
@@ -335,7 +474,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update { it.copy(activeProgress = null) }
 
                 if (files.isEmpty()) {
-                    _events.tryEmit(UiEvent.ShowMessage("Nenhum arquivo encontrado para extrair."))
+                    _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_no_files_to_extract)))
                     return@launch
                 }
 
@@ -364,7 +503,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                                 itemCount = files.size,
                                 outputSizeBytes = totalBytes,
                                 elapsedMillis = elapsed,
-                                destinationLabel = "Área temporária pronta para envio",
+                                destinationLabel = ctx.getString(R.string.msg_temp_ready_to_share),
                                 shareableFiles = files
                             )
                         )
@@ -373,9 +512,28 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (pe: ArchivePasswordRequiredException) {
+                if (pe.wrongPassword) activeArchivePassword = null
+                pendingPasswordAction = PendingPasswordAction.ExtractAndShare(selectedPaths, openSingleWith)
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        passwordPrompt = PasswordPromptState(
+                            displayName = ready.inspection.displayName,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_error_generic, e.localizedMessage ?: "Erro ao extrair")))
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_error)
+                        )
+                    )
+                )
             }
         }
     }
@@ -419,7 +577,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             val ctx = getApplication<Application>()
             val items = engine.collectFolderItems(treeUri)
             if (items.isEmpty()) {
-                _events.tryEmit(UiEvent.ShowMessage("A pasta selecionada está vazia."))
+                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_empty_folder)))
                 return@launch
             }
             val folderName = FormatUtils.queryDisplayName(ctx, treeUri).ifBlank { "pasta_compactada" }
@@ -477,6 +635,12 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateCreatePassword(password: String) {
+        _uiState.update { state ->
+            state.copy(createState = state.createState.copy(password = password))
+        }
+    }
+
     fun suggestedOutputFileName(): String {
         val cs = _uiState.value.createState
         val base = cs.archiveName.trim().ifBlank { "meu_pacote" }
@@ -499,6 +663,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     outputUri = outputUri,
                     format = cs.selectedFormat,
                     level = cs.compressionLevel,
+                    password = cs.password.ifEmpty { null },
                     onProgress = { progress ->
                         _uiState.update { it.copy(activeProgress = progress) }
                     }
@@ -533,7 +698,14 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (e: Exception) {
                 _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_error_generic, e.localizedMessage ?: "Erro ao compactar")))
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
+                        )
+                    )
+                )
             }
         }
     }
@@ -552,6 +724,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     archiveName = cs.archiveName,
                     format = cs.selectedFormat,
                     level = cs.compressionLevel,
+                    password = cs.password.ifEmpty { null },
                     onProgress = { progress ->
                         _uiState.update { it.copy(activeProgress = progress) }
                     }
@@ -588,7 +761,14 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (e: Exception) {
                 _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_error_generic, e.localizedMessage ?: "Erro ao compactar")))
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
+                        )
+                    )
+                )
             }
         }
     }

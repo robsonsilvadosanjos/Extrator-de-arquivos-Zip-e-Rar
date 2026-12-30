@@ -29,7 +29,7 @@ enum class ArchiveFormat(
         capability = FormatCapability.READ_WRITE,
         supportsMultipleFiles = true,
         summaryPt = "Universal e compatível com qualquer sistema.",
-        detailsPt = "O formato mais popular para documentos, fotos e pacotes multi-plataforma. Ótimo equilíbrio entre velocidade e taxa de compressão.",
+        detailsPt = "O formato mais popular para documentos, fotos e pacotes multiplataforma. Ótimo equilíbrio entre velocidade e taxa de compressão.",
         compressionProfile = "Rápida · Equilibrada"
     ),
     SEVEN_Z(
@@ -53,7 +53,7 @@ enum class ArchiveFormat(
         capability = FormatCapability.READ_ONLY,
         supportsMultipleFiles = true,
         summaryPt = "Extração de pacotes RAR v2/v3/v4.",
-        detailsPt = "Muito usado na web para downloads compactados. Suporta inspeção e extração local de arquivos RAR não criptografados (v4).",
+        detailsPt = "Muito usado na web para downloads compactados. Suporta inspeção e extração local de arquivos RAR v2/v3/v4 sem senha.",
         compressionProfile = "Alta · Leitura"
     ),
     TAR_GZ(
@@ -137,7 +137,7 @@ enum class ArchiveFormat(
         capability = FormatCapability.READ_WRITE,
         supportsMultipleFiles = false,
         summaryPt = "Compressão BZip2 de alta eficiência para texto.",
-        detailsPt = "Utiliza Burrows-Wheeler para comprimir logs, bancos de dados e textos com melhor taxa que GZIP.",
+        detailsPt = "Utiliza Burrows-Wheeler para comprimir logs, bancos de dados e textos com taxa superior à do GZIP.",
         compressionProfile = "Alta · Arquivo único"
     ),
     XZ(
@@ -309,7 +309,8 @@ data class ArchiveInspection(
     val archiveSizeBytes: Long,
     val totalUncompressedBytes: Long,
     val entries: List<ArchiveEntry>,
-    val isLimitedInfoOnly: Boolean = false
+    val isLimitedInfoOnly: Boolean = false,
+    val isEncrypted: Boolean = false
 ) {
     val fileCount: Int get() = entries.count { !it.isDirectory }
     val savingsPercent: Int
