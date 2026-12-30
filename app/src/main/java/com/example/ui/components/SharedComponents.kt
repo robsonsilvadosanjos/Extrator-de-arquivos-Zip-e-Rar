@@ -182,7 +182,7 @@ fun OperationProgressDialog(
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = stringResource(
+                    text = progress.statusLabel ?: stringResource(
                         if (progress.isExtracting) R.string.progress_extracting
                         else R.string.progress_compressing
                     ),

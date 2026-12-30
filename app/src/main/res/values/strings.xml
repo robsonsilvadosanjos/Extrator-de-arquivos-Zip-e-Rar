@@ -188,4 +188,49 @@
         <item quantity="one">%1$d resultado</item>
         <item quantity="other">%1$d resultados</item>
     </plurals>
+
+    <!-- New Tools: Sort, Integrity, Preview, Converter, Split ZIP, History & Cache -->
+    <string name="inspector_sort_label">Ordenar</string>
+    <string name="sort_name_asc">Nome (A–Z)</string>
+    <string name="sort_name_desc">Nome (Z–A)</string>
+    <string name="sort_size_desc">Maior tamanho</string>
+    <string name="sort_size_asc">Menor tamanho</string>
+    <string name="sort_date_desc">Mais recente</string>
+    <string name="sort_type_asc">Tipo de arquivo</string>
+
+    <string name="inspector_action_verify">Testar</string>
+    <string name="inspector_action_convert">Converter</string>
+    <string name="inspector_verify_title_ok">Arquivo íntegro</string>
+    <string name="inspector_verify_title_fail">Falha na verificação</string>
+    <string name="inspector_verify_body_ok">Todos os itens de \"%1$s\" foram verificados sem erros.</string>
+    <string name="inspector_verify_body_fail">Foram detectados problemas ao verificar \"%1$s\": %2$s</string>
+    <string name="progress_verifying">Verificando integridade…</string>
+    <string name="progress_converting">Convertendo pacote…</string>
+
+    <string name="convert_dialog_title">Converter pacote</string>
+    <string name="convert_dialog_body">Reempacote \"%1$s\" em um novo formato local.</string>
+    <string name="convert_target_format">Formato de destino</string>
+    <string name="convert_action_start">Converter agora</string>
+    <string name="result_convert_title">Conversão concluída</string>
+
+    <string name="preview_truncated_notice">Prévia limitada aos primeiros 64 KB. Use \"Abrir com…\" para ver o arquivo completo.</string>
+    <string name="preview_close">Fechar</string>
+    <string name="preview_image_error">Não foi possível renderizar esta imagem.</string>
+    <string name="preview_loading">Carregando prévia…</string>
+
+    <string name="create_split_label">Dividir em partes (ZIP)</string>
+    <string name="create_split_hint">Divide pacotes grandes em arquivos menores (.z01, .zip) para facilitar o envio.</string>
+    <string name="create_split_format_warning">A divisão em partes está disponível apenas para o formato ZIP.</string>
+    <string name="create_btn_save_parts">Salvar Partes</string>
+    <string name="split_none">Sem divisão</string>
+    <string name="split_10mb">10 MB</string>
+    <string name="split_25mb">25 MB</string>
+    <string name="split_50mb">50 MB</string>
+    <string name="split_100mb">100 MB</string>
+
+    <string name="home_history_search_hint">Buscar no histórico…</string>
+    <string name="home_history_no_matches">Nenhum registro encontrado para essa busca.</string>
+    <string name="home_cache_clear">Limpar cache (%1$s)</string>
+    <string name="msg_cache_cleared">Cache limpo: %1$s liberados.</string>
+    <string name="msg_cache_already_clean">O cache já está vazio.</string>
 </resources>

@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GridView
@@ -35,6 +36,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Transform
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -45,6 +49,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,12 +58,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +85,7 @@ import com.example.ui.components.FormatBadge
 import com.example.ui.theme.glassBarBrush
 import com.example.ui.theme.glassSurface
 import com.example.ui.viewmodel.InspectorEntryFilter
+import com.example.ui.viewmodel.InspectorSortOrder
 import com.example.ui.viewmodel.InspectorUiState
 import com.example.util.FormatUtils
 
@@ -86,6 +97,7 @@ fun ArchiveInspectorScreen(
     onNavigateFolder: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (InspectorEntryFilter) -> Unit,
+    onSortChange: (InspectorSortOrder) -> Unit,
     onToggleViewMode: () -> Unit,
     onToggleSelect: (String) -> Unit,
     onSelectAllVisible: (List<String>) -> Unit,
@@ -94,6 +106,8 @@ fun ArchiveInspectorScreen(
     onExtractSelected: () -> Unit,
     onShareSelected: () -> Unit,
     onOpenEntryWith: (String) -> Unit,
+    onVerifyIntegrity: () -> Unit,
+    onConvertClick: () -> Unit,
     onPickAnother: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -179,7 +193,8 @@ fun ArchiveInspectorScreen(
                     inspection.entries,
                     state.currentFolderPath,
                     state.searchQuery,
-                    state.entryFilter
+                    state.entryFilter,
+                    state.sortOrder
                 ) {
                     val base = if (state.searchQuery.isNotBlank()) {
                         val q = state.searchQuery.trim().lowercase()
@@ -189,11 +204,29 @@ fun ArchiveInspectorScreen(
                     } else {
                         inspection.entries.filter { it.parentPath == state.currentFolderPath }
                     }
-                    when (state.entryFilter) {
+                    val filtered = when (state.entryFilter) {
                         InspectorEntryFilter.ALL -> base
                         InspectorEntryFilter.FOLDERS -> base.filter { it.isDirectory }
                         InspectorEntryFilter.FILES -> base.filter { !it.isDirectory }
                     }
+                    val comparator: Comparator<ArchiveEntry> = when (state.sortOrder) {
+                        InspectorSortOrder.NAME_ASC -> compareBy({ !it.isDirectory }, { it.name.lowercase() })
+                        InspectorSortOrder.NAME_DESC -> compareBy<ArchiveEntry> { !it.isDirectory }
+                            .thenByDescending { it.name.lowercase() }
+                        InspectorSortOrder.SIZE_DESC -> compareBy<ArchiveEntry> { !it.isDirectory }
+                            .thenByDescending { it.sizeBytes }
+                            .thenBy { it.name.lowercase() }
+                        InspectorSortOrder.SIZE_ASC -> compareBy<ArchiveEntry> { !it.isDirectory }
+                            .thenBy { it.sizeBytes }
+                            .thenBy { it.name.lowercase() }
+                        InspectorSortOrder.DATE_DESC -> compareBy<ArchiveEntry> { !it.isDirectory }
+                            .thenByDescending { it.lastModifiedMillis }
+                            .thenBy { it.name.lowercase() }
+                        InspectorSortOrder.TYPE_ASC -> compareBy<ArchiveEntry> { !it.isDirectory }
+                            .thenBy { it.name.substringAfterLast('.', "").lowercase() }
+                            .thenBy { it.name.lowercase() }
+                    }
+                    filtered.sortedWith(comparator)
                 }
 
                 InspectorTopBar(
@@ -356,6 +389,54 @@ fun ArchiveInspectorScreen(
                                                 .clip(RoundedCornerShape(99.dp))
                                         )
                                     }
+
+                                    if (!inspection.isLimitedInfoOnly) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = onVerifyIntegrity,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("inspector_verify_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.VerifiedUser,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.inspector_action_verify),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = onConvertClick,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("inspector_convert_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Transform,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.inspector_action_convert),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -416,21 +497,61 @@ fun ArchiveInspectorScreen(
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        InspectorEntryFilter.entries.forEach { filter ->
-                                            val labelRes = when (filter) {
-                                                InspectorEntryFilter.ALL -> R.string.inspector_filter_all
-                                                InspectorEntryFilter.FOLDERS -> R.string.inspector_filter_folders
-                                                InspectorEntryFilter.FILES -> R.string.inspector_filter_files
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            InspectorEntryFilter.entries.forEach { filter ->
+                                                val labelRes = when (filter) {
+                                                    InspectorEntryFilter.ALL -> R.string.inspector_filter_all
+                                                    InspectorEntryFilter.FOLDERS -> R.string.inspector_filter_folders
+                                                    InspectorEntryFilter.FILES -> R.string.inspector_filter_files
+                                                }
+                                                FilterChip(
+                                                    selected = state.entryFilter == filter,
+                                                    onClick = { onFilterChange(filter) },
+                                                    label = { Text(stringResource(labelRes)) },
+                                                    modifier = Modifier.testTag("inspector_filter_${filter.name.lowercase()}")
+                                                )
                                             }
-                                            FilterChip(
-                                                selected = state.entryFilter == filter,
-                                                onClick = { onFilterChange(filter) },
-                                                label = { Text(stringResource(labelRes)) },
-                                                modifier = Modifier.testTag("inspector_filter_${filter.name.lowercase()}")
-                                            )
+                                        }
+
+                                        var sortMenuExpanded by remember { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = { sortMenuExpanded = true },
+                                                modifier = Modifier.testTag("inspector_sort_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                                    contentDescription = stringResource(R.string.inspector_sort_label),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = sortMenuExpanded,
+                                                onDismissRequest = { sortMenuExpanded = false }
+                                            ) {
+                                                InspectorSortOrder.entries.forEach { order ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(order.labelRes)) },
+                                                        leadingIcon = if (state.sortOrder == order) {
+                                                            { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                                        } else null,
+                                                        onClick = {
+                                                            onSortChange(order)
+                                                            sortMenuExpanded = false
+                                                        },
+                                                        modifier = Modifier.testTag("inspector_sort_${order.name.lowercase()}")
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

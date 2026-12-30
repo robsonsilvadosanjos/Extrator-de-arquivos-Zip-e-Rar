@@ -8,6 +8,7 @@ import com.example.data.model.ArchiveFormat
 import com.example.data.model.ArchiveInspection
 import com.example.data.model.CompressionLevel
 import com.example.data.model.FormatCapability
+import com.example.data.model.IntegrityReport
 import com.example.data.model.OperationProgress
 import com.example.data.model.SelectedSourceItem
 import com.example.util.FormatUtils
@@ -1313,6 +1314,286 @@ class ArchiveEngine(private val context: Context) {
             current = current.cause
         }
         return false
+    }
+
+    suspend fun verifyIntegrity(
+        inspection: ArchiveInspection,
+        password: String? = null,
+        statusLabel: String? = null,
+        onProgress: (OperationProgress) -> Unit
+    ): IntegrityReport = withContext(Dispatchers.IO) {
+        if (inspection.isEncrypted && password.isNullOrEmpty()) {
+            throw ArchivePasswordRequiredException("Este arquivo está protegido por senha.", wrongPassword = false)
+        }
+        val started = System.currentTimeMillis()
+        var checkedItems = 0
+        var checkedBytes = 0L
+        val sink = object : OutputStream() {
+            override fun write(b: Int) {
+                checkedBytes++
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                checkedBytes += len
+            }
+        }
+        try {
+            extractInternal(
+                inspection = inspection,
+                selectedPaths = null,
+                password = password,
+                outputWriter = { _, isDir, copyBody ->
+                    if (!isDir) {
+                        copyBody(sink)
+                        checkedItems++
+                    }
+                },
+                onProgress = { progress ->
+                    onProgress(progress.copy(statusLabel = statusLabel))
+                }
+            )
+            IntegrityReport(
+                displayName = inspection.displayName,
+                ok = true,
+                checkedItems = checkedItems,
+                checkedBytes = checkedBytes,
+                elapsedMillis = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (pe: ArchivePasswordRequiredException) {
+            throw pe
+        } catch (t: Throwable) {
+            IntegrityReport(
+                displayName = inspection.displayName,
+                ok = false,
+                checkedItems = checkedItems,
+                checkedBytes = checkedBytes,
+                elapsedMillis = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                errorMessage = t.localizedMessage ?: "Erro desconhecido ao ler os dados."
+            )
+        }
+    }
+
+    suspend fun createSplitZipInCache(
+        items: List<SelectedSourceItem>,
+        archiveName: String,
+        level: CompressionLevel,
+        password: String? = null,
+        splitLengthBytes: Long,
+        onProgress: (OperationProgress) -> Unit
+    ): List<File> = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) throw IllegalArgumentException("Selecione ao menos um arquivo.")
+        val safeSplitBytes = splitLengthBytes.coerceAtLeast(65_536L)
+
+        val outDir = ensureDir(File(context.cacheDir, "shared_archives"))
+        val sessionId = "${System.currentTimeMillis()}_${System.nanoTime()}"
+        val splitOutDir = ensureDir(File(outDir, "split_$sessionId"))
+        val stagingDir = ensureDir(File(context.cacheDir, "split_temp/stage_$sessionId"))
+
+        val cleanBase = archiveName.trim().ifBlank { "pacote" }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .removeSuffix(".zip")
+            .removeSuffix(".ZIP")
+            .ifBlank { "pacote" }
+        val mainZipFile = File(splitOutDir, "$cleanBase.zip")
+
+        val totalItems = items.size
+        val totalBytes = items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        var processedItems = 0
+        var processedBytes = 0L
+
+        try {
+            val stagingCanonicalPrefix = stagingDir.canonicalPath + File.separator
+            for (item in items) {
+                currentCoroutineContext().ensureActive()
+                val cleanRel = FormatUtils.sanitizeEntryPath(item.relativeName).ifBlank { "arquivo" }
+                val targetFile = File(stagingDir, cleanRel)
+                val targetCanonical = targetFile.canonicalPath
+                if (targetCanonical != stagingDir.canonicalPath && !targetCanonical.startsWith(stagingCanonicalPrefix)) {
+                    continue
+                }
+                targetFile.parentFile?.mkdirs()
+                onProgress(OperationProgress(false, cleanRel, processedItems, totalItems, processedBytes, totalBytes))
+                openInput(item.uri).use { input ->
+                    BufferedOutputStream(FileOutputStream(targetFile), IO_BUFFER_SIZE).use { out ->
+                        processedBytes += copyWithCancel(input, out)
+                    }
+                }
+                processedItems++
+                onProgress(OperationProgress(false, cleanRel, processedItems, totalItems, processedBytes, totalBytes))
+            }
+
+            val zip4jLevel = when (level) {
+                CompressionLevel.FAST -> Zip4jCompressionLevel.FAST
+                CompressionLevel.NORMAL -> Zip4jCompressionLevel.NORMAL
+                CompressionLevel.MAX -> Zip4jCompressionLevel.ULTRA
+            }
+            val params = ZipParameters().apply {
+                isIncludeRootFolder = false
+                compressionMethod = CompressionMethod.DEFLATE
+                compressionLevel = zip4jLevel
+                if (!password.isNullOrEmpty()) {
+                    isEncryptFiles = true
+                    encryptionMethod = EncryptionMethod.AES
+                    aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                }
+            }
+
+            val zf = if (password.isNullOrEmpty()) {
+                Zip4jFile(mainZipFile)
+            } else {
+                Zip4jFile(mainZipFile, password.toCharArray())
+            }
+            val parts = zf.use { zip4j ->
+                zip4j.createSplitZipFileFromFolder(stagingDir, params, true, safeSplitBytes)
+                zip4j.splitZipFiles.filter { it.exists() && it.isFile }.sortedBy { it.name.lowercase() }
+            }
+            if (parts.isEmpty()) {
+                listOf(mainZipFile).filter { it.exists() }
+            } else {
+                parts
+            }
+        } catch (t: Throwable) {
+            splitOutDir.deleteRecursively()
+            throw t
+        } finally {
+            stagingDir.deleteRecursively()
+        }
+    }
+
+    suspend fun createSplitZipToTreeUri(
+        items: List<SelectedSourceItem>,
+        treeUri: Uri,
+        archiveName: String,
+        level: CompressionLevel,
+        password: String? = null,
+        splitLengthBytes: Long,
+        onProgress: (OperationProgress) -> Unit
+    ): Pair<List<String>, Long> = withContext(Dispatchers.IO) {
+        val parts = createSplitZipInCache(
+            items = items,
+            archiveName = archiveName,
+            level = level,
+            password = password,
+            splitLengthBytes = splitLengthBytes,
+            onProgress = onProgress
+        )
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IllegalStateException("Pasta de destino inacessível.")
+        var totalWritten = 0L
+        val savedNames = mutableListOf<String>()
+        try {
+            for (part in parts) {
+                currentCoroutineContext().ensureActive()
+                val mime = if (part.name.lowercase().endsWith(".zip")) "application/zip" else "application/octet-stream"
+                rootDoc.findFile(part.name)?.delete()
+                val doc = rootDoc.createFile(mime, part.name)
+                    ?: throw IllegalStateException("Não foi possível salvar '${part.name}'.")
+                val out = context.contentResolver.openOutputStream(doc.uri)
+                    ?: run {
+                        doc.delete()
+                        throw IllegalStateException("Erro ao gravar '${part.name}'.")
+                    }
+                out.use { rawOut ->
+                    FileInputStream(part).use { fis ->
+                        totalWritten += copyWithCancel(fis, rawOut)
+                    }
+                }
+                savedNames.add(part.name)
+            }
+            savedNames to totalWritten
+        } finally {
+            parts.firstOrNull()?.parentFile?.takeIf { it.name.startsWith("split_") }?.deleteRecursively()
+        }
+    }
+
+    suspend fun convertArchiveToCache(
+        inspection: ArchiveInspection,
+        targetFormat: ArchiveFormat,
+        sourcePassword: String?,
+        targetPassword: String?,
+        level: CompressionLevel = CompressionLevel.NORMAL,
+        statusLabel: String? = null,
+        onProgress: (OperationProgress) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        val extractedFiles = extractToCache(
+            inspection = inspection,
+            selectedPaths = null,
+            password = sourcePassword,
+            onProgress = { progress ->
+                onProgress(progress.copy(statusLabel = statusLabel))
+            }
+        )
+        if (extractedFiles.isEmpty()) {
+            throw IllegalStateException("Nenhum arquivo encontrado para converter.")
+        }
+        val sessionDir = extractedFiles.firstOrNull()?.let { findSessionRoot(it) }
+        try {
+            val basePrefix = sessionDir?.canonicalPath?.let { it + File.separator }.orEmpty()
+            val sourceItems = extractedFiles.map { file ->
+                val rel = if (basePrefix.isNotEmpty() && file.canonicalPath.startsWith(basePrefix)) {
+                    file.canonicalPath.removePrefix(basePrefix).replace('\\', '/')
+                } else {
+                    file.name
+                }
+                SelectedSourceItem(
+                    uri = Uri.fromFile(file),
+                    relativeName = FormatUtils.sanitizeEntryPath(rel).ifBlank { file.name },
+                    sizeBytes = file.length().coerceAtLeast(0L),
+                    mimeType = FormatUtils.guessMimeType(file.name)
+                )
+            }
+            val baseName = inspection.displayName
+                .replace(Regex("\\.(tar\\.gz|tar\\.bz2|tar\\.xz|tgz|tbz2|txz|zip|7z|rar|tar|gz|bz2|xz|lzma|lz4|ar|cpio|iso)$", RegexOption.IGNORE_CASE), "")
+                .ifBlank { "pacote_convertido" }
+            createArchiveInCache(
+                items = sourceItems,
+                archiveName = baseName,
+                format = targetFormat,
+                level = level,
+                password = targetPassword,
+                onProgress = { progress ->
+                    onProgress(progress.copy(statusLabel = statusLabel))
+                }
+            )
+        } finally {
+            sessionDir?.deleteRecursively()
+        }
+    }
+
+    private fun findSessionRoot(file: File): File? {
+        var cur: File? = file.parentFile
+        while (cur != null) {
+            if (cur.parentFile?.name == "shared_extracted" && cur.name.startsWith("ext_")) {
+                return cur
+            }
+            cur = cur.parentFile
+        }
+        return null
+    }
+
+    suspend fun getTempCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        val dirs = listOf("inspect_temp", "shared_extracted", "shared_archives", "split_temp")
+        dirs.sumOf { name -> folderSizeBytes(File(context.cacheDir, name)) }
+    }
+
+    suspend fun clearTempCache(): Long = withContext(Dispatchers.IO) {
+        val dirs = listOf("inspect_temp", "shared_extracted", "shared_archives", "split_temp")
+        var freed = 0L
+        for (name in dirs) {
+            val dir = File(context.cacheDir, name)
+            if (dir.exists()) {
+                freed += folderSizeBytes(dir)
+                dir.deleteRecursively()
+            }
+        }
+        freed
+    }
+
+    private fun folderSizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length().coerceAtLeast(0L)
+        return dir.listFiles()?.sumOf { folderSizeBytes(it) } ?: 0L
     }
 
     companion object {

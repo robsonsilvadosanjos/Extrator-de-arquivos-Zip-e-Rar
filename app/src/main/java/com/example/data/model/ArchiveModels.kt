@@ -335,7 +335,8 @@ data class OperationProgress(
     val processedItems: Int,
     val totalItems: Int,
     val processedBytes: Long,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val statusLabel: String? = null
 ) {
     val fraction: Float?
         get() = when {
@@ -362,3 +363,20 @@ enum class HistoryOperationType {
     EXTRACTED,
     CREATED
 }
+
+enum class SplitSizeOption(val bytes: Long, val labelRes: Int) {
+    NONE(0L, com.example.R.string.split_none),
+    MB_10(10L * 1024L * 1024L, com.example.R.string.split_10mb),
+    MB_25(25L * 1024L * 1024L, com.example.R.string.split_25mb),
+    MB_50(50L * 1024L * 1024L, com.example.R.string.split_50mb),
+    MB_100(100L * 1024L * 1024L, com.example.R.string.split_100mb)
+}
+
+data class IntegrityReport(
+    val displayName: String,
+    val ok: Boolean,
+    val checkedItems: Int,
+    val checkedBytes: Long,
+    val elapsedMillis: Long,
+    val errorMessage: String? = null
+)

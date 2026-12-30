@@ -82,7 +82,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.ArchivePasswordDialog
+import com.example.ui.components.ConvertArchiveDialog
 import com.example.ui.components.ExtractorBrandEmblem
+import com.example.ui.components.FilePreviewDialog
+import com.example.ui.components.IntegrityReportDialog
 import com.example.ui.components.OperationProgressDialog
 import com.example.ui.components.OperationResultDialog
 import com.example.ui.screens.ArchiveInspectorScreen
@@ -212,6 +215,14 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         }
     }
 
+    val pickSplitZipDestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.createSplitZipToTreeUri(uri)
+        }
+    }
+
     val saveArchiveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(uiState.createState.selectedFormat.mimeType)
     ) { uri ->
@@ -225,6 +236,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
             when (event) {
                 is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.text)
                 is UiEvent.RequestExtractDestination -> pickExtractDestLauncher.launch(null)
+                is UiEvent.RequestSplitZipDestination -> pickSplitZipDestLauncher.launch(null)
                 is UiEvent.ShareFiles -> {
                     val ok = FormatUtils.shareFiles(context, event.files, event.title)
                     if (!ok) {
@@ -275,6 +287,43 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         )
     }
 
+    uiState.integrityReport?.let { report ->
+        IntegrityReportDialog(
+            report = report,
+            onDismiss = viewModel::dismissIntegrityReport
+        )
+    }
+
+    if (uiState.showConvertDialog) {
+        val ready = uiState.inspectorState as? InspectorUiState.Ready
+        if (ready != null) {
+            ConvertArchiveDialog(
+                sourceName = ready.inspection.displayName,
+                onDismiss = viewModel::dismissConvertDialog,
+                onConfirm = { targetFormat, targetPassword ->
+                    viewModel.convertActiveArchive(targetFormat, targetPassword)
+                }
+            )
+        }
+    }
+
+    uiState.filePreview?.let { preview ->
+        FilePreviewDialog(
+            preview = preview,
+            onDismiss = viewModel::dismissFilePreview,
+            onOpenWith = { file ->
+                if (!FormatUtils.openFileWith(context, file)) {
+                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app)) }
+                }
+            },
+            onShare = { file ->
+                if (!FormatUtils.shareFiles(context, listOf(file), context.getString(R.string.inspector_share))) {
+                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app)) }
+                }
+            }
+        )
+    }
+
     FrostedGlassBackdrop(modifier = Modifier.fillMaxSize()) {
         if (uiState.inspectorState !is InspectorUiState.Closed) {
             Scaffold(
@@ -288,6 +337,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                     onNavigateFolder = viewModel::navigateInspectorFolder,
                     onSearchChange = viewModel::updateInspectorSearch,
                     onFilterChange = viewModel::setInspectorFilter,
+                    onSortChange = viewModel::setInspectorSortOrder,
                     onToggleViewMode = viewModel::toggleInspectorViewMode,
                     onToggleSelect = viewModel::toggleEntrySelection,
                     onSelectAllVisible = viewModel::selectAllVisibleEntries,
@@ -300,8 +350,10 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                         viewModel.extractAndShare(selectedPaths = selection)
                     },
                     onOpenEntryWith = { path ->
-                        viewModel.extractAndShare(selectedPaths = setOf(path), openSingleWith = true)
+                        viewModel.previewOrOpenEntry(fullPath = path)
                     },
+                    onVerifyIntegrity = { viewModel.verifyActiveArchive() },
+                    onConvertClick = viewModel::openConvertDialog,
                     onPickAnother = {
                         openArchiveLauncher.launch(null)
                     }
@@ -318,6 +370,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                     when (tab) {
                         AppTab.HOME -> HomeScreen(
                             recentHistory = recentHistory,
+                            cacheSizeBytes = uiState.cacheSizeBytes,
                             onOpenMenuClick = { scope.launch { drawerState.open() } },
                             onUnpackDownloadsClick = { openArchiveLauncher.launch(DOWNLOADS_INITIAL_URI) },
                             onUnpackOtherFolderClick = { openArchiveLauncher.launch(null) },
@@ -332,6 +385,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                             onHistoryItemClick = viewModel::openHistoryItem,
                             onDeleteHistoryItem = viewModel::deleteHistoryItem,
                             onClearHistory = viewModel::clearHistory,
+                            onClearCache = viewModel::clearCache,
                             modifier = Modifier
                                 .windowInsetsPadding(WindowInsets.statusBars)
                                 .windowInsetsPadding(WindowInsets.navigationBars)
@@ -353,8 +407,11 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                             onPasswordChange = viewModel::updateCreatePassword,
                             onFormatSelect = viewModel::selectCreateFormat,
                             onCompressionSelect = viewModel::selectCompressionLevel,
+                            onSplitSizeSelect = viewModel::selectSplitSizeOption,
                             onSaveClick = {
-                                saveArchiveLauncher.launch(viewModel.suggestedOutputFileName())
+                                if (!viewModel.requestSaveArchive()) {
+                                    saveArchiveLauncher.launch(viewModel.suggestedOutputFileName())
+                                }
                             },
                             onShareClick = viewModel::createAndShareArchive,
                             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)

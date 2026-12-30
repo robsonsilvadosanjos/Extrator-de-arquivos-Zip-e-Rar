@@ -21,16 +21,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -56,6 +64,7 @@ import com.example.util.FormatUtils
 @Composable
 fun HomeScreen(
     recentHistory: List<ArchiveHistoryEntity>,
+    cacheSizeBytes: Long,
     onOpenMenuClick: () -> Unit,
     onUnpackDownloadsClick: () -> Unit,
     onUnpackOtherFolderClick: () -> Unit,
@@ -66,11 +75,20 @@ fun HomeScreen(
     onHistoryItemClick: (ArchiveHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Long) -> Unit,
     onClearHistory: () -> Unit,
+    onClearCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val greenAccent = MaterialTheme.colorScheme.primary
     val orangeAccent = MaterialTheme.colorScheme.secondary
     val watermarkTint = MaterialTheme.colorScheme.onBackground
+    var historySearchQuery by remember { mutableStateOf("") }
+    val filteredHistory = remember(recentHistory, historySearchQuery) {
+        val q = historySearchQuery.trim().lowercase()
+        if (q.isEmpty()) recentHistory
+        else recentHistory.filter {
+            it.fileName.lowercase().contains(q) || it.formatId.lowercase().contains(q)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -252,29 +270,81 @@ fun HomeScreen(
 
             // Recent Activity Section
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_recent_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    AnimatedVisibility(
-                        visible = recentHistory.isNotEmpty(),
-                        enter = fadeIn(),
-                        exit = fadeOut()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(
-                            onClick = onClearHistory,
-                            modifier = Modifier.testTag("home_clear_history_button")
-                        ) {
-                            Text(stringResource(R.string.home_recent_clear))
+                        Text(
+                            text = stringResource(R.string.home_recent_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedVisibility(
+                                visible = cacheSizeBytes > 0L,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                TextButton(
+                                    onClick = onClearCache,
+                                    modifier = Modifier.testTag("home_clear_cache_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CleaningServices,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.home_cache_clear,
+                                            FormatUtils.formatBytes(cacheSizeBytes)
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = recentHistory.isNotEmpty(),
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                TextButton(
+                                    onClick = onClearHistory,
+                                    modifier = Modifier.testTag("home_clear_history_button")
+                                ) {
+                                    Text(stringResource(R.string.home_recent_clear))
+                                }
+                            }
                         }
+                    }
+
+                    AnimatedVisibility(visible = recentHistory.size >= 2 || historySearchQuery.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = historySearchQuery,
+                            onValueChange = { historySearchQuery = it },
+                            placeholder = { Text(stringResource(R.string.home_history_search_hint)) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (historySearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { historySearchQuery = "" }) {
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.cd_clear_search)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_history_search_input")
+                        )
                     }
                 }
             }
@@ -306,8 +376,26 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else if (filteredHistory.isEmpty()) {
+                item {
+                    val emptyShape = RoundedCornerShape(16.dp)
+                    Surface(
+                        shape = emptyShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassSurface(shape = emptyShape)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_history_no_matches),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
             } else {
-                items(recentHistory, key = { it.id }) { item ->
+                items(filteredHistory, key = { it.id }) { item ->
                     HistoryOutlineRow(
                         item = item,
                         onClick = { onHistoryItemClick(item) },

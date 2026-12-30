@@ -14,13 +14,17 @@ import com.example.data.model.ArchiveFormat
 import com.example.data.model.ArchiveInspection
 import com.example.data.model.CompressionLevel
 import com.example.data.model.HistoryOperationType
+import com.example.data.model.IntegrityReport
 import com.example.data.model.OperationProgress
 import com.example.data.model.OperationResult
 import com.example.data.model.SelectedSourceItem
+import com.example.data.model.SplitSizeOption
 import com.example.ui.theme.ThemeMode
 import com.example.util.FormatUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +47,24 @@ enum class InspectorEntryFilter {
     FILES
 }
 
+enum class InspectorSortOrder(val labelRes: Int) {
+    NAME_ASC(R.string.sort_name_asc),
+    NAME_DESC(R.string.sort_name_desc),
+    SIZE_DESC(R.string.sort_size_desc),
+    SIZE_ASC(R.string.sort_size_asc),
+    DATE_DESC(R.string.sort_date_desc),
+    TYPE_ASC(R.string.sort_type_asc)
+}
+
+data class FilePreviewState(
+    val file: java.io.File,
+    val displayName: String,
+    val sizeBytes: Long,
+    val isImage: Boolean,
+    val textContent: String? = null,
+    val isTruncated: Boolean = false
+)
+
 sealed interface InspectorUiState {
     data object Closed : InspectorUiState
     data class Loading(val displayName: String) : InspectorUiState
@@ -52,6 +74,7 @@ sealed interface InspectorUiState {
         val searchQuery: String = "",
         val selectedPaths: Set<String> = emptySet(),
         val entryFilter: InspectorEntryFilter = InspectorEntryFilter.ALL,
+        val sortOrder: InspectorSortOrder = InspectorSortOrder.NAME_ASC,
         val isGridView: Boolean = false
     ) : InspectorUiState
     data class Error(val message: String) : InspectorUiState
@@ -67,6 +90,9 @@ private sealed interface PendingPasswordAction {
     data class RequestExtractDest(val selectedPaths: Set<String>?) : PendingPasswordAction
     data class ExtractToTree(val treeUri: Uri, val selectedPaths: Set<String>?) : PendingPasswordAction
     data class ExtractAndShare(val selectedPaths: Set<String>?, val openSingleWith: Boolean) : PendingPasswordAction
+    data object Verify : PendingPasswordAction
+    data class Convert(val targetFormat: ArchiveFormat, val targetPassword: String?) : PendingPasswordAction
+    data class PreviewEntry(val fullPath: String) : PendingPasswordAction
 }
 
 data class CreateUiState(
@@ -74,14 +100,21 @@ data class CreateUiState(
     val archiveName: String = "meu_pacote",
     val selectedFormat: ArchiveFormat = ArchiveFormat.ZIP,
     val compressionLevel: CompressionLevel = CompressionLevel.NORMAL,
-    val password: String = ""
+    val password: String = "",
+    val splitSizeOption: SplitSizeOption = SplitSizeOption.NONE
 ) {
     val totalSizeBytes: Long get() = selectedItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     val singleFileConflict: Boolean get() = !selectedFormat.supportsMultipleFiles && selectedItems.size > 1
     val supportsPassword: Boolean get() = selectedFormat == ArchiveFormat.ZIP
     val passwordFormatConflict: Boolean get() = password.isNotEmpty() && !supportsPassword
+    val splitFormatConflict: Boolean get() = splitSizeOption != SplitSizeOption.NONE && selectedFormat != ArchiveFormat.ZIP
+    val isSplitZipActive: Boolean get() = selectedFormat == ArchiveFormat.ZIP && splitSizeOption != SplitSizeOption.NONE
     val canBuild: Boolean
-        get() = selectedItems.isNotEmpty() && !singleFileConflict && !passwordFormatConflict && archiveName.isNotBlank()
+        get() = selectedItems.isNotEmpty() &&
+            !singleFileConflict &&
+            !passwordFormatConflict &&
+            !splitFormatConflict &&
+            archiveName.isNotBlank()
 }
 
 data class MainUiState(
@@ -91,7 +124,11 @@ data class MainUiState(
     val createState: CreateUiState = CreateUiState(),
     val activeProgress: OperationProgress? = null,
     val operationResult: OperationResult? = null,
-    val passwordPrompt: PasswordPromptState? = null
+    val passwordPrompt: PasswordPromptState? = null,
+    val integrityReport: IntegrityReport? = null,
+    val showConvertDialog: Boolean = false,
+    val filePreview: FilePreviewState? = null,
+    val cacheSizeBytes: Long = 0L
 )
 
 sealed interface UiEvent {
@@ -99,6 +136,7 @@ sealed interface UiEvent {
     data class ShareFiles(val files: List<java.io.File>, val title: String) : UiEvent
     data class OpenFileWith(val file: java.io.File) : UiEvent
     data class RequestExtractDestination(val selectedPaths: Set<String>?) : UiEvent
+    data object RequestSplitZipDestination : UiEvent
 }
 
 class ArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -127,8 +165,15 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     private var activeArchivePassword: String? = null
     private var pendingPasswordAction: PendingPasswordAction? = null
 
+    init {
+        refreshCacheSize()
+    }
+
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
+        if (tab == AppTab.HOME) {
+            refreshCacheSize()
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -263,6 +308,16 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     overridePassword = password
                 )
             }
+            is PendingPasswordAction.Verify -> verifyActiveArchive(overridePassword = password)
+            is PendingPasswordAction.Convert -> convertActiveArchive(
+                targetFormat = action.targetFormat,
+                targetPassword = action.targetPassword,
+                overrideSourcePassword = password
+            )
+            is PendingPasswordAction.PreviewEntry -> previewOrOpenEntry(
+                fullPath = action.fullPath,
+                overridePassword = password
+            )
             null -> Unit
         }
     }
@@ -298,6 +353,13 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { state ->
             val ready = state.inspectorState as? InspectorUiState.Ready ?: return@update state
             state.copy(inspectorState = ready.copy(entryFilter = filter))
+        }
+    }
+
+    fun setInspectorSortOrder(sortOrder: InspectorSortOrder) {
+        _uiState.update { state ->
+            val ready = state.inspectorState as? InspectorUiState.Ready ?: return@update state
+            state.copy(inspectorState = ready.copy(sortOrder = sortOrder))
         }
     }
 
@@ -641,6 +703,23 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectSplitSizeOption(option: SplitSizeOption) {
+        _uiState.update { state ->
+            state.copy(createState = state.createState.copy(splitSizeOption = option))
+        }
+    }
+
+    fun requestSaveArchive(): Boolean {
+        val cs = _uiState.value.createState
+        if (!cs.canBuild) return false
+        return if (cs.isSplitZipActive) {
+            _events.tryEmit(UiEvent.RequestSplitZipDestination)
+            true
+        } else {
+            false
+        }
+    }
+
     fun suggestedOutputFileName(): String {
         val cs = _uiState.value.createState
         val base = cs.archiveName.trim().ifBlank { "meu_pacote" }
@@ -710,6 +789,59 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun createSplitZipToTreeUri(treeUri: Uri) {
+        val cs = _uiState.value.createState
+        if (!cs.canBuild || !cs.isSplitZipActive) return
+        val ctx = getApplication<Application>()
+        val started = System.currentTimeMillis()
+        val destName = FormatUtils.queryDisplayName(ctx, treeUri)
+
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
+            try {
+                val (savedNames, totalSize) = engine.createSplitZipToTreeUri(
+                    items = cs.selectedItems,
+                    treeUri = treeUri,
+                    archiveName = cs.archiveName,
+                    level = cs.compressionLevel,
+                    password = cs.password.ifEmpty { null },
+                    splitLengthBytes = cs.splitSizeOption.bytes,
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(activeProgress = progress) }
+                    }
+                )
+                val elapsed = System.currentTimeMillis() - started
+                refreshCacheSize()
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        operationResult = OperationResult(
+                            isExtraction = false,
+                            title = ctx.getString(R.string.result_compress_title),
+                            itemCount = savedNames.size,
+                            outputSizeBytes = totalSize,
+                            elapsedMillis = elapsed,
+                            destinationLabel = "$destName (${savedNames.size} partes)"
+                        )
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (e: Exception) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
     fun createAndShareArchive() {
         val cs = _uiState.value.createState
         if (!cs.canBuild) return
@@ -719,42 +851,75 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         activeOperationJob?.cancel()
         activeOperationJob = viewModelScope.launch {
             try {
-                val archiveFile = engine.createArchiveInCache(
-                    items = cs.selectedItems,
-                    archiveName = cs.archiveName,
-                    format = cs.selectedFormat,
-                    level = cs.compressionLevel,
-                    password = cs.password.ifEmpty { null },
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
-                )
-                val elapsed = System.currentTimeMillis() - started
-                historyDao.insert(
-                    ArchiveHistoryEntity(
-                        fileName = archiveFile.name,
-                        formatId = cs.selectedFormat.id,
-                        operationType = HistoryOperationType.CREATED.name,
-                        uriString = Uri.fromFile(archiveFile).toString(),
-                        sizeBytes = archiveFile.length(),
-                        itemCount = cs.selectedItems.size,
-                        timestampMillis = System.currentTimeMillis()
+                if (cs.isSplitZipActive) {
+                    val parts = engine.createSplitZipInCache(
+                        items = cs.selectedItems,
+                        archiveName = cs.archiveName,
+                        level = cs.compressionLevel,
+                        password = cs.password.ifEmpty { null },
+                        splitLengthBytes = cs.splitSizeOption.bytes,
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(activeProgress = progress) }
+                        }
                     )
-                )
-                _uiState.update {
-                    it.copy(
-                        activeProgress = null,
-                        operationResult = OperationResult(
-                            isExtraction = false,
-                            title = ctx.getString(R.string.result_compress_title),
+                    val elapsed = System.currentTimeMillis() - started
+                    val totalSize = parts.sumOf { it.length() }
+                    val mainFile = parts.firstOrNull { it.name.lowercase().endsWith(".zip") } ?: parts.first()
+                    refreshCacheSize()
+                    _uiState.update {
+                        it.copy(
+                            activeProgress = null,
+                            operationResult = OperationResult(
+                                isExtraction = false,
+                                title = ctx.getString(R.string.result_compress_title),
+                                itemCount = parts.size,
+                                outputSizeBytes = totalSize,
+                                elapsedMillis = elapsed,
+                                destinationLabel = "${mainFile.name} (${parts.size} partes)",
+                                shareableFiles = parts,
+                                primaryArchiveFile = mainFile
+                            )
+                        )
+                    }
+                } else {
+                    val archiveFile = engine.createArchiveInCache(
+                        items = cs.selectedItems,
+                        archiveName = cs.archiveName,
+                        format = cs.selectedFormat,
+                        level = cs.compressionLevel,
+                        password = cs.password.ifEmpty { null },
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(activeProgress = progress) }
+                        }
+                    )
+                    val elapsed = System.currentTimeMillis() - started
+                    historyDao.insert(
+                        ArchiveHistoryEntity(
+                            fileName = archiveFile.name,
+                            formatId = cs.selectedFormat.id,
+                            operationType = HistoryOperationType.CREATED.name,
+                            uriString = Uri.fromFile(archiveFile).toString(),
+                            sizeBytes = archiveFile.length(),
                             itemCount = cs.selectedItems.size,
-                            outputSizeBytes = archiveFile.length(),
-                            elapsedMillis = elapsed,
-                            destinationLabel = archiveFile.name,
-                            shareableFiles = listOf(archiveFile),
-                            primaryArchiveFile = archiveFile
+                            timestampMillis = System.currentTimeMillis()
                         )
                     )
+                    refreshCacheSize()
+                    _uiState.update {
+                        it.copy(
+                            activeProgress = null,
+                            operationResult = OperationResult(
+                                isExtraction = false,
+                                title = ctx.getString(R.string.result_compress_title),
+                                itemCount = cs.selectedItems.size,
+                                outputSizeBytes = archiveFile.length(),
+                                elapsedMillis = elapsed,
+                                destinationLabel = archiveFile.name,
+                                shareableFiles = listOf(archiveFile),
+                                primaryArchiveFile = archiveFile
+                            )
+                        )
+                    }
                 }
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(activeProgress = null) }
@@ -795,6 +960,289 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // --- Integrity Verification ---
+
+    fun verifyActiveArchive(overridePassword: String? = null) {
+        val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
+        val ctx = getApplication<Application>()
+        val passwordToUse = overridePassword ?: activeArchivePassword
+        if (ready.inspection.isEncrypted && passwordToUse.isNullOrEmpty()) {
+            pendingPasswordAction = PendingPasswordAction.Verify
+            _uiState.update {
+                it.copy(passwordPrompt = PasswordPromptState(displayName = ready.inspection.displayName))
+            }
+            return
+        }
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
+            try {
+                val report = engine.verifyIntegrity(
+                    inspection = ready.inspection,
+                    password = passwordToUse,
+                    statusLabel = ctx.getString(R.string.progress_verifying),
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(activeProgress = progress) }
+                    }
+                )
+                _uiState.update { it.copy(activeProgress = null, integrityReport = report) }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (pe: ArchivePasswordRequiredException) {
+                if (pe.wrongPassword) activeArchivePassword = null
+                pendingPasswordAction = PendingPasswordAction.Verify
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        passwordPrompt = PasswordPromptState(
+                            displayName = ready.inspection.displayName,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun dismissIntegrityReport() {
+        _uiState.update { it.copy(integrityReport = null) }
+    }
+
+    // --- Format Converter ---
+
+    fun openConvertDialog() {
+        _uiState.update { it.copy(showConvertDialog = true) }
+    }
+
+    fun dismissConvertDialog() {
+        _uiState.update { it.copy(showConvertDialog = false) }
+    }
+
+    fun convertActiveArchive(
+        targetFormat: ArchiveFormat,
+        targetPassword: String?,
+        overrideSourcePassword: String? = null
+    ) {
+        val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
+        val ctx = getApplication<Application>()
+        val sourcePassword = overrideSourcePassword ?: activeArchivePassword
+        _uiState.update { it.copy(showConvertDialog = false) }
+
+        if (ready.inspection.isEncrypted && sourcePassword.isNullOrEmpty()) {
+            pendingPasswordAction = PendingPasswordAction.Convert(targetFormat, targetPassword)
+            _uiState.update {
+                it.copy(passwordPrompt = PasswordPromptState(displayName = ready.inspection.displayName))
+            }
+            return
+        }
+
+        val started = System.currentTimeMillis()
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
+            try {
+                val outputFile = engine.convertArchiveToCache(
+                    inspection = ready.inspection,
+                    targetFormat = targetFormat,
+                    sourcePassword = sourcePassword,
+                    targetPassword = targetPassword,
+                    statusLabel = ctx.getString(R.string.progress_converting),
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(activeProgress = progress) }
+                    }
+                )
+                val elapsed = System.currentTimeMillis() - started
+                historyDao.insert(
+                    ArchiveHistoryEntity(
+                        fileName = outputFile.name,
+                        formatId = targetFormat.id,
+                        operationType = HistoryOperationType.CREATED.name,
+                        uriString = Uri.fromFile(outputFile).toString(),
+                        sizeBytes = outputFile.length(),
+                        itemCount = ready.inspection.fileCount,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+                refreshCacheSize()
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        operationResult = OperationResult(
+                            isExtraction = false,
+                            title = ctx.getString(R.string.result_convert_title),
+                            itemCount = ready.inspection.fileCount,
+                            outputSizeBytes = outputFile.length(),
+                            elapsedMillis = elapsed,
+                            destinationLabel = outputFile.name,
+                            shareableFiles = listOf(outputFile),
+                            primaryArchiveFile = outputFile
+                        )
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (pe: ArchivePasswordRequiredException) {
+                if (pe.wrongPassword) activeArchivePassword = null
+                pendingPasswordAction = PendingPasswordAction.Convert(targetFormat, targetPassword)
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        passwordPrompt = PasswordPromptState(
+                            displayName = ready.inspection.displayName,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    // --- Quick In-App File Preview ---
+
+    fun previewOrOpenEntry(fullPath: String, overridePassword: String? = null) {
+        val ext = fullPath.substringAfterLast('.', "").lowercase()
+        val isImage = ext in IMAGE_PREVIEW_EXTS
+        val isText = ext in TEXT_PREVIEW_EXTS
+        if (!isImage && !isText) {
+            extractAndShare(selectedPaths = setOf(fullPath), openSingleWith = true, overridePassword = overridePassword)
+            return
+        }
+        val ready = _uiState.value.inspectorState as? InspectorUiState.Ready ?: return
+        val ctx = getApplication<Application>()
+        val passwordToUse = overridePassword ?: activeArchivePassword
+        if (ready.inspection.isEncrypted && passwordToUse.isNullOrEmpty()) {
+            pendingPasswordAction = PendingPasswordAction.PreviewEntry(fullPath)
+            _uiState.update {
+                it.copy(passwordPrompt = PasswordPromptState(displayName = ready.inspection.displayName))
+            }
+            return
+        }
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
+            try {
+                val files = engine.extractToCache(
+                    inspection = ready.inspection,
+                    selectedPaths = setOf(fullPath),
+                    password = passwordToUse,
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(activeProgress = progress) }
+                    }
+                )
+                val file = files.firstOrNull()
+                if (file == null) {
+                    _uiState.update { it.copy(activeProgress = null) }
+                    _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_no_files_to_extract)))
+                    return@launch
+                }
+                val previewState = withContext(Dispatchers.IO) {
+                    if (isImage) {
+                        FilePreviewState(
+                            file = file,
+                            displayName = file.name,
+                            sizeBytes = file.length(),
+                            isImage = true
+                        )
+                    } else {
+                        val maxBytes = 64 * 1024
+                        val rawLen = file.length()
+                        val bytes = file.inputStream().use { input ->
+                            val buf = ByteArray(minOf(rawLen.coerceAtLeast(0L), maxBytes.toLong()).toInt())
+                            var read = 0
+                            while (read < buf.size) {
+                                val r = input.read(buf, read, buf.size - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                            if (read == buf.size) buf else buf.copyOf(read)
+                        }
+                        FilePreviewState(
+                            file = file,
+                            displayName = file.name,
+                            sizeBytes = rawLen,
+                            isImage = false,
+                            textContent = String(bytes, Charsets.UTF_8),
+                            isTruncated = rawLen > maxBytes
+                        )
+                    }
+                }
+                refreshCacheSize()
+                _uiState.update { it.copy(activeProgress = null, filePreview = previewState) }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
+            } catch (pe: ArchivePasswordRequiredException) {
+                if (pe.wrongPassword) activeArchivePassword = null
+                pendingPasswordAction = PendingPasswordAction.PreviewEntry(fullPath)
+                _uiState.update {
+                    it.copy(
+                        activeProgress = null,
+                        passwordPrompt = PasswordPromptState(
+                            displayName = ready.inspection.displayName,
+                            errorMessage = if (pe.wrongPassword) ctx.getString(R.string.password_dialog_wrong_error) else null
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(
+                    UiEvent.ShowMessage(
+                        ctx.getString(
+                            R.string.msg_error_generic,
+                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_error)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun dismissFilePreview() {
+        _uiState.update { it.copy(filePreview = null) }
+    }
+
+    // --- Cache Management ---
+
+    fun refreshCacheSize() {
+        viewModelScope.launch {
+            val size = engine.getTempCacheSizeBytes()
+            _uiState.update { it.copy(cacheSizeBytes = size) }
+        }
+    }
+
+    fun clearCache() {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val freed = engine.clearTempCache()
+            _uiState.update { it.copy(cacheSizeBytes = 0L) }
+            val msg = if (freed > 0L) {
+                ctx.getString(R.string.msg_cache_cleared, FormatUtils.formatBytes(freed))
+            } else {
+                ctx.getString(R.string.msg_cache_already_clean)
+            }
+            _events.tryEmit(UiEvent.ShowMessage(msg))
+        }
+    }
+
     fun openHistoryItem(item: ArchiveHistoryEntity) {
         val uri = runCatching { Uri.parse(item.uriString) }.getOrNull()
         if (uri == null) {
@@ -802,5 +1250,14 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         openArchiveUri(uri)
+    }
+
+    companion object {
+        private val IMAGE_PREVIEW_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+        private val TEXT_PREVIEW_EXTS = setOf(
+            "txt", "md", "json", "xml", "csv", "log", "kt", "kts", "java",
+            "py", "js", "ts", "html", "htm", "css", "ini", "conf", "yaml",
+            "yml", "sh", "sql", "properties", "gradle", "toml", "cfg", "c", "cpp", "h"
+        )
     }
 }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ArchiveFormat
 import com.example.data.model.CompressionLevel
+import com.example.data.model.SplitSizeOption
 import com.example.ui.components.FileTypeIconBox
 import com.example.ui.components.FormatBadge
 import com.example.ui.theme.accentColor
@@ -93,6 +97,7 @@ fun CreateArchiveScreen(
     onPasswordChange: (String) -> Unit,
     onFormatSelect: (ArchiveFormat) -> Unit,
     onCompressionSelect: (CompressionLevel) -> Unit,
+    onSplitSizeSelect: (SplitSizeOption) -> Unit,
     onSaveClick: () -> Unit,
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -385,6 +390,37 @@ fun CreateArchiveScreen(
                                     .testTag("create_password_input")
                             )
 
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = stringResource(R.string.create_split_label),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SplitSizeOption.entries.forEach { option ->
+                                        FilterChip(
+                                            selected = state.splitSizeOption == option,
+                                            onClick = { onSplitSizeSelect(option) },
+                                            label = { Text(stringResource(option.labelRes), maxLines = 1) },
+                                            modifier = Modifier.testTag("create_split_${option.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(
+                                        if (state.splitFormatConflict) R.string.create_split_format_warning
+                                        else R.string.create_split_hint
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (state.splitFormatConflict) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
                             AnimatedVisibility(visible = !state.selectedFormat.supportsMultipleFiles) {
                                 Surface(
                                     color = if (state.singleFileConflict) MaterialTheme.colorScheme.errorContainer
@@ -455,7 +491,13 @@ fun CreateArchiveScreen(
                         ) {
                             Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.create_btn_save), maxLines = 1)
+                            Text(
+                                text = stringResource(
+                                    if (state.isSplitZipActive) R.string.create_btn_save_parts
+                                    else R.string.create_btn_save
+                                ),
+                                maxLines = 1
+                            )
                         }
                     }
                 }
