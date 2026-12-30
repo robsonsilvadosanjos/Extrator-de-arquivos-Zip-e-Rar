@@ -24,21 +24,24 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Configure preinstalled Android SDK and accept licenses
+      - name: Use preinstalled Ubuntu Android SDK
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "Using ANDROID_HOME=$SDK_DIR"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "::error::Preinstalled Android SDK not found at $SDK_DIR"
+            exit 1
+          fi
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          [ -d "$SDK_DIR/platform-tools" ] && echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
           SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$SDKMANAGER" ]; then
-            echo "Found sdkmanager: $SDKMANAGER"
             echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "platforms;android-37.0" || \
-              "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" || true
-          else
-            echo "sdkmanager not found; relying on AGP auto-download"
+            [ -d "$SDK_DIR/platforms/android-36" ] || "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" || true
+            if [ ! -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -d "$SDK_DIR/platforms/android-37" ]; then
+              "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0" || true
+            fi
           fi
 
       - name: Setup Gradle
@@ -60,7 +63,7 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Prepare signing and build APK
+      - name: Build signed Release (or fallback Debug)
         id: build_apk
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
@@ -69,17 +72,29 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Building signed Release APK (R8 enabled)..."
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+            echo "Building signed stable Release APK & AAB (R8 enabled)..."
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
-            ./gradlew :app:assembleRelease --stacktrace
+            ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
             APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            AAB_SOURCE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
             cp "$APK_SOURCE" "ZipRarExtractor-release.apk"
-            echo "apk_path=ZipRarExtractor-release.apk" >> "$GITHUB_OUTPUT"
-            echo "build_type=Release (assinado e otimizado com R8)" >> "$GITHUB_OUTPUT"
-            rm -f "${{ github.workspace }}/my-upload-key.jks"
+            if [ -n "$AAB_SOURCE" ]; then
+              cp "$AAB_SOURCE" "ZipRarExtractor-release.aab"
+              echo "release_files=ZipRarExtractor-release.apk ZipRarExtractor-release.aab" >> "$GITHUB_OUTPUT"
+              {
+                echo "release_files_multiline<<EOF"
+                echo "ZipRarExtractor-release.apk"
+                echo "ZipRarExtractor-release.aab"
+                echo "EOF"
+              } >> "$GITHUB_OUTPUT"
+            else
+              echo "release_files=ZipRarExtractor-release.apk" >> "$GITHUB_OUTPUT"
+              echo "release_files_multiline=ZipRarExtractor-release.apk" >> "$GITHUB_OUTPUT"
+            fi
+            echo "build_type=Release estável (assinado e otimizado com R8)" >> "$GITHUB_OUTPUT"
           else
-            echo "Building Debug APK..."
+            echo "::warning::Segredos RELEASE_KEYSTORE_BASE64, STORE_PASSWORD ou KEY_PASSWORD não configurados. Gerando APK Debug instalável como fallback."
             if [ ! -f debug.keystore ]; then
               keytool -genkeypair -v \
                 -keystore debug.keystore \
@@ -94,17 +109,22 @@ jobs:
             ./gradlew :app:assembleDebug --stacktrace
             APK_SOURCE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
             cp "$APK_SOURCE" "ZipRarExtractor-debug.apk"
-            echo "apk_path=ZipRarExtractor-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "build_type=Debug (instalável)" >> "$GITHUB_OUTPUT"
+            echo "release_files=ZipRarExtractor-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "release_files_multiline=ZipRarExtractor-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "build_type=Debug instalável (configure os segredos de release para assinatura definitiva)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload APK as workflow artifact
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ZipRarExtractor-APK
-          path: ${{ steps.build_apk.outputs.apk_path }}
+          name: ZipRarExtractor-Build
+          path: ${{ steps.build_apk.outputs.release_files_multiline }}
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish release to GitHub Releases
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
@@ -114,5 +134,5 @@ jobs:
             Build automático gerado pelo GitHub Actions.
             - Tipo: ${{ steps.build_apk.outputs.build_type }}
             - Commit: ${{ github.sha }}
-          files: ${{ steps.build_apk.outputs.apk_path }}
+          files: ${{ steps.build_apk.outputs.release_files_multiline }}
           make_latest: true
