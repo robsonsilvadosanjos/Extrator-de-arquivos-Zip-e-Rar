@@ -44,7 +44,7 @@ Aplicativo Android nativo em **Kotlin** e **Jetpack Compose** para abrir, inspec
 ./gradlew :app:testDebugUnitTest
 ```
 
-> **Assinatura de APK/AAB:** os arquivos de keystore (`.jks` / `.keystore` / `.env`) são ignorados pelo `.gitignore`. Para gerar builds assinados localmente ou no CI, defina `KEYSTORE_PATH`, `STORE_PASSWORD` e `KEY_PASSWORD` no ambiente (ou gere um `debug.keystore` local).
+> **Releases automáticos no GitHub:** o workflow `.github/workflows/android-ci.yml` roda os testes com **JDK 21**, gera o APK e publica automaticamente na aba **Releases**. Se os segredos `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD` e `KEY_PASSWORD` estiverem configurados no repositório, o APK é gerado assinado em modo `Release` com R8; caso contrário, um APK `Debug` instalável é publicado.
 
 ## Estrutura principal
 

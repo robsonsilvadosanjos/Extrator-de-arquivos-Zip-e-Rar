@@ -18,6 +18,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -27,11 +30,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.DarkMode
@@ -40,6 +48,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.DrawerValue
@@ -48,8 +57,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -65,10 +72,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.ExtractorBrandEmblem
@@ -415,6 +426,7 @@ private fun AppDrawerSheet(
     onSendFeedback: () -> Unit
 ) {
     val greenAccent = MaterialTheme.colorScheme.primary
+    val orangeAccent = MaterialTheme.colorScheme.secondary
     val themeLabel = when (themeMode) {
         ThemeMode.LIGHT -> stringResource(R.string.theme_light)
         ThemeMode.DARK -> stringResource(R.string.theme_dark)
@@ -426,10 +438,18 @@ private fun AppDrawerSheet(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+            ) {
                 ExtractorBrandEmblem(
                     color = greenAccent,
                     cutoutColor = MaterialTheme.colorScheme.surface,
@@ -450,85 +470,131 @@ private fun AppDrawerSheet(
                     )
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(2.dp))
+
+            DrawerMenuCard(
+                label = stringResource(R.string.nav_home),
+                icon = if (activeTab == AppTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home,
+                accentColor = greenAccent,
+                selected = activeTab == AppTab.HOME,
+                onClick = { onSelectTab(AppTab.HOME) },
+                modifier = Modifier.testTag("drawer_home")
+            )
+            DrawerMenuCard(
+                label = stringResource(R.string.nav_create),
+                icon = if (activeTab == AppTab.CREATE) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
+                accentColor = orangeAccent,
+                selected = activeTab == AppTab.CREATE,
+                onClick = { onSelectTab(AppTab.CREATE) },
+                modifier = Modifier.testTag("drawer_create")
+            )
+            DrawerMenuCard(
+                label = stringResource(R.string.nav_formats),
+                icon = if (activeTab == AppTab.FORMATS) Icons.Rounded.GridView else Icons.Outlined.GridView,
+                accentColor = greenAccent,
+                selected = activeTab == AppTab.FORMATS,
+                onClick = { onSelectTab(AppTab.FORMATS) },
+                modifier = Modifier.testTag("drawer_formats")
+            )
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            DrawerMenuCard(
+                label = "Tema: $themeLabel",
+                icon = Icons.Outlined.DarkMode,
+                accentColor = MaterialTheme.colorScheme.primary,
+                selected = false,
+                onClick = onCycleTheme,
+                modifier = Modifier.testTag("drawer_theme_toggle")
+            )
+            DrawerMenuCard(
+                label = stringResource(R.string.about_share_app),
+                icon = Icons.Outlined.Share,
+                accentColor = orangeAccent,
+                selected = false,
+                onClick = onShareApp,
+                modifier = Modifier.testTag("drawer_share_app")
+            )
+            DrawerMenuCard(
+                label = stringResource(R.string.about_rate_app),
+                icon = Icons.Outlined.RateReview,
+                accentColor = greenAccent,
+                selected = false,
+                onClick = onSendFeedback,
+                modifier = Modifier.testTag("drawer_feedback")
+            )
         }
+    }
+}
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(10.dp))
+@Composable
+private fun DrawerMenuCard(
+    label: String,
+    icon: ImageVector,
+    accentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (selected) {
+        accentColor.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val borderColor = if (selected) accentColor else accentColor.copy(alpha = 0.55f)
+    val borderWidth = if (selected) 1.8.dp else 1.2.dp
 
-        NavigationDrawerItem(
-            selected = activeTab == AppTab.HOME,
-            onClick = { onSelectTab(AppTab.HOME) },
-            icon = {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        border = BorderStroke(borderWidth, borderColor),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(accentColor.copy(alpha = if (selected) 0.22f else 0.12f))
+            ) {
                 Icon(
-                    imageVector = if (activeTab == AppTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home,
-                    contentDescription = null
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
                 )
-            },
-            label = { Text(stringResource(R.string.nav_home)) },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_home")
-        )
-        NavigationDrawerItem(
-            selected = activeTab == AppTab.CREATE,
-            onClick = { onSelectTab(AppTab.CREATE) },
-            icon = {
-                Icon(
-                    imageVector = if (activeTab == AppTab.CREATE) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
-                    contentDescription = null
-                )
-            },
-            label = { Text(stringResource(R.string.nav_create)) },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_create")
-        )
-        NavigationDrawerItem(
-            selected = activeTab == AppTab.FORMATS,
-            onClick = { onSelectTab(AppTab.FORMATS) },
-            icon = {
-                Icon(
-                    imageVector = if (activeTab == AppTab.FORMATS) Icons.Rounded.GridView else Icons.Outlined.GridView,
-                    contentDescription = null
-                )
-            },
-            label = { Text(stringResource(R.string.nav_formats)) },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_formats")
-        )
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(10.dp))
-
-        NavigationDrawerItem(
-            selected = false,
-            onClick = onCycleTheme,
-            icon = { Icon(Icons.Outlined.DarkMode, contentDescription = null) },
-            label = { Text("Tema: $themeLabel") },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_theme_toggle")
-        )
-        NavigationDrawerItem(
-            selected = false,
-            onClick = onShareApp,
-            icon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-            label = { Text(stringResource(R.string.about_share_app)) },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_share_app")
-        )
-        NavigationDrawerItem(
-            selected = false,
-            onClick = onSendFeedback,
-            icon = { Icon(Icons.Outlined.RateReview, contentDescription = null) },
-            label = { Text(stringResource(R.string.about_rate_app)) },
-            modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag("drawer_feedback")
-        )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = accentColor.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
