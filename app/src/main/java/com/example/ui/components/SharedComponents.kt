@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.outlined.Visibility
@@ -166,7 +167,9 @@ fun FileTypeIconBox(
 @Composable
 fun OperationProgressDialog(
     progress: OperationProgress,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    notificationsEnabled: Boolean = true,
+    onEnableNotifications: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = { },
@@ -231,6 +234,27 @@ fun OperationProgressDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (!notificationsEnabled && onEnableNotifications != null) {
+                    TextButton(
+                        onClick = onEnableNotifications,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("progress_enable_notifications")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.notif_progress_banner_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         },

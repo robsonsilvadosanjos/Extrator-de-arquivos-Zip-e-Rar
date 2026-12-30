@@ -19,6 +19,7 @@ import com.example.data.model.OperationProgress
 import com.example.data.model.OperationResult
 import com.example.data.model.SelectedSourceItem
 import com.example.data.model.SplitSizeOption
+import com.example.service.ArchiveBackgroundCoordinator
 import com.example.ui.theme.ThemeMode
 import com.example.util.FormatUtils
 import kotlinx.coroutines.CancellationException
@@ -128,7 +129,8 @@ data class MainUiState(
     val integrityReport: IntegrityReport? = null,
     val showConvertDialog: Boolean = false,
     val filePreview: FilePreviewState? = null,
-    val cacheSizeBytes: Long = 0L
+    val cacheSizeBytes: Long = 0L,
+    val notificationsEnabled: Boolean = true
 )
 
 sealed interface UiEvent {
@@ -137,6 +139,7 @@ sealed interface UiEvent {
     data class OpenFileWith(val file: java.io.File) : UiEvent
     data class RequestExtractDestination(val selectedPaths: Set<String>?) : UiEvent
     data object RequestSplitZipDestination : UiEvent
+    data object RequestNotificationPermissionIfNeeded : UiEvent
 }
 
 class ArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -166,7 +169,29 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     private var pendingPasswordAction: PendingPasswordAction? = null
 
     init {
+        ArchiveBackgroundCoordinator.initLifecycleTracking(application)
         refreshCacheSize()
+        refreshNotificationsStatus()
+    }
+
+    fun refreshNotificationsStatus() {
+        val enabled = ArchiveBackgroundCoordinator.hasNotificationPermission(getApplication())
+        _uiState.update { it.copy(notificationsEnabled = enabled) }
+    }
+
+    private fun startBgTracking(title: String, isExtracting: Boolean) {
+        ArchiveBackgroundCoordinator.startOperation(
+            context = getApplication(),
+            title = title,
+            isExtracting = isExtracting,
+            onCancel = ::cancelActiveOperation
+        )
+        _events.tryEmit(UiEvent.RequestNotificationPermissionIfNeeded)
+    }
+
+    private fun reportBgProgress(progress: OperationProgress) {
+        _uiState.update { it.copy(activeProgress = progress) }
+        ArchiveBackgroundCoordinator.updateProgress(getApplication(), progress)
     }
 
     fun selectTab(tab: AppTab) {
@@ -418,6 +443,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         val passwordToUse = overridePassword ?: activeArchivePassword
 
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_extracting), isExtracting = true)
         activeOperationJob = viewModelScope.launch {
             var keepSelectionForRetry = false
             try {
@@ -426,9 +452,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     treeUri = treeUri,
                     selectedPaths = selection,
                     password = passwordToUse,
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
                 )
                 val elapsed = System.currentTimeMillis() - started
                 val extractedBytes = if (selection.isNullOrEmpty()) {
@@ -454,6 +478,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         timestampMillis = System.currentTimeMillis()
                     )
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.result_extract_title),
+                    body = ctx.getString(R.string.notif_done_extract_body, destName, count)
+                )
                 _uiState.update {
                     it.copy(
                         activeProgress = null,
@@ -469,9 +498,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (pe: ArchivePasswordRequiredException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 keepSelectionForRetry = true
                 if (pe.wrongPassword) activeArchivePassword = null
                 pendingPasswordAction = PendingPasswordAction.ExtractToTree(treeUri, selection)
@@ -485,15 +516,18 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             } finally {
                 if (!keepSelectionForRetry) {
                     pendingExtractSelection = null
@@ -521,21 +555,21 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
 
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_extracting), isExtracting = true)
         activeOperationJob = viewModelScope.launch {
             try {
                 val files = engine.extractToCache(
                     inspection = ready.inspection,
                     selectedPaths = selectedPaths,
                     password = passwordToUse,
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
                 )
                 val totalBytes = files.sumOf { it.length() }
                 val elapsed = System.currentTimeMillis() - started
                 _uiState.update { it.copy(activeProgress = null) }
 
                 if (files.isEmpty()) {
+                    ArchiveBackgroundCoordinator.stopOperation(ctx)
                     _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_no_files_to_extract)))
                     return@launch
                 }
@@ -550,6 +584,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         itemCount = files.size,
                         timestampMillis = System.currentTimeMillis()
                     )
+                )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.result_extract_title),
+                    body = ctx.getString(R.string.notif_done_extract_body, ready.inspection.displayName, files.size)
                 )
 
                 if (openSingleWith && files.size == 1) {
@@ -572,9 +611,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (pe: ArchivePasswordRequiredException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 if (pe.wrongPassword) activeArchivePassword = null
                 pendingPasswordAction = PendingPasswordAction.ExtractAndShare(selectedPaths, openSingleWith)
                 _uiState.update {
@@ -587,15 +628,18 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_error)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_extract_error)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }
@@ -735,6 +779,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         val displayName = FormatUtils.queryDisplayName(ctx, outputUri)
 
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_compressing), isExtracting = false)
         activeOperationJob = viewModelScope.launch {
             try {
                 val outputSize = engine.createArchiveToUri(
@@ -743,9 +788,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     format = cs.selectedFormat,
                     level = cs.compressionLevel,
                     password = cs.password.ifEmpty { null },
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
                 )
                 val elapsed = System.currentTimeMillis() - started
                 historyDao.insert(
@@ -758,6 +801,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         itemCount = cs.selectedItems.size,
                         timestampMillis = System.currentTimeMillis()
                     )
+                )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.result_compress_title),
+                    body = ctx.getString(R.string.notif_done_compress_body, displayName, FormatUtils.formatBytes(outputSize))
                 )
                 _uiState.update {
                     it.copy(
@@ -773,18 +821,22 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }
@@ -797,6 +849,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         val destName = FormatUtils.queryDisplayName(ctx, treeUri)
 
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_compressing), isExtracting = false)
         activeOperationJob = viewModelScope.launch {
             try {
                 val (savedNames, totalSize) = engine.createSplitZipToTreeUri(
@@ -806,12 +859,16 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     level = cs.compressionLevel,
                     password = cs.password.ifEmpty { null },
                     splitLengthBytes = cs.splitSizeOption.bytes,
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
                 )
                 val elapsed = System.currentTimeMillis() - started
                 refreshCacheSize()
+                val label = "$destName (${savedNames.size} partes)"
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.result_compress_title),
+                    body = ctx.getString(R.string.notif_done_compress_body, label, FormatUtils.formatBytes(totalSize))
+                )
                 _uiState.update {
                     it.copy(
                         activeProgress = null,
@@ -821,23 +878,27 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                             itemCount = savedNames.size,
                             outputSizeBytes = totalSize,
                             elapsedMillis = elapsed,
-                            destinationLabel = "$destName (${savedNames.size} partes)"
+                            destinationLabel = label
                         )
                     )
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }
@@ -849,6 +910,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         val started = System.currentTimeMillis()
 
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_compressing), isExtracting = false)
         activeOperationJob = viewModelScope.launch {
             try {
                 if (cs.isSplitZipActive) {
@@ -858,14 +920,18 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         level = cs.compressionLevel,
                         password = cs.password.ifEmpty { null },
                         splitLengthBytes = cs.splitSizeOption.bytes,
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(activeProgress = progress) }
-                        }
+                        onProgress = ::reportBgProgress
                     )
                     val elapsed = System.currentTimeMillis() - started
                     val totalSize = parts.sumOf { it.length() }
                     val mainFile = parts.firstOrNull { it.name.lowercase().endsWith(".zip") } ?: parts.first()
                     refreshCacheSize()
+                    val label = "${mainFile.name} (${parts.size} partes)"
+                    ArchiveBackgroundCoordinator.completeOperation(
+                        context = ctx,
+                        title = ctx.getString(R.string.result_compress_title),
+                        body = ctx.getString(R.string.notif_done_compress_body, label, FormatUtils.formatBytes(totalSize))
+                    )
                     _uiState.update {
                         it.copy(
                             activeProgress = null,
@@ -875,7 +941,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                                 itemCount = parts.size,
                                 outputSizeBytes = totalSize,
                                 elapsedMillis = elapsed,
-                                destinationLabel = "${mainFile.name} (${parts.size} partes)",
+                                destinationLabel = label,
                                 shareableFiles = parts,
                                 primaryArchiveFile = mainFile
                             )
@@ -888,9 +954,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         format = cs.selectedFormat,
                         level = cs.compressionLevel,
                         password = cs.password.ifEmpty { null },
-                        onProgress = { progress ->
-                            _uiState.update { it.copy(activeProgress = progress) }
-                        }
+                        onProgress = ::reportBgProgress
                     )
                     val elapsed = System.currentTimeMillis() - started
                     historyDao.insert(
@@ -905,6 +969,15 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                         )
                     )
                     refreshCacheSize()
+                    ArchiveBackgroundCoordinator.completeOperation(
+                        context = ctx,
+                        title = ctx.getString(R.string.result_compress_title),
+                        body = ctx.getString(
+                            R.string.notif_done_compress_body,
+                            archiveFile.name,
+                            FormatUtils.formatBytes(archiveFile.length())
+                        )
+                    )
                     _uiState.update {
                         it.copy(
                             activeProgress = null,
@@ -922,24 +995,29 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }
 
     fun cancelActiveOperation() {
         activeOperationJob?.cancel()
+        ArchiveBackgroundCoordinator.stopOperation(getApplication())
         _uiState.update { it.copy(activeProgress = null) }
     }
 
@@ -974,21 +1052,35 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_verifying), isExtracting = true)
         activeOperationJob = viewModelScope.launch {
             try {
                 val report = engine.verifyIntegrity(
                     inspection = ready.inspection,
                     password = passwordToUse,
                     statusLabel = ctx.getString(R.string.progress_verifying),
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
+                )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(
+                        if (report.ok) R.string.inspector_verify_title_ok
+                        else R.string.inspector_verify_title_fail
+                    ),
+                    body = if (report.ok) {
+                        ctx.getString(R.string.inspector_verify_body_ok, report.displayName)
+                    } else {
+                        ctx.getString(R.string.inspector_verify_body_fail, report.displayName, report.errorMessage.orEmpty())
+                    },
+                    isError = !report.ok
                 )
                 _uiState.update { it.copy(activeProgress = null, integrityReport = report) }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (pe: ArchivePasswordRequiredException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 if (pe.wrongPassword) activeArchivePassword = null
                 pendingPasswordAction = PendingPasswordAction.Verify
                 _uiState.update {
@@ -1001,15 +1093,18 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_extract_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }
@@ -1048,6 +1143,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
         val started = System.currentTimeMillis()
         activeOperationJob?.cancel()
+        startBgTracking(ctx.getString(R.string.progress_converting), isExtracting = false)
         activeOperationJob = viewModelScope.launch {
             try {
                 val outputFile = engine.convertArchiveToCache(
@@ -1056,9 +1152,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     sourcePassword = sourcePassword,
                     targetPassword = targetPassword,
                     statusLabel = ctx.getString(R.string.progress_converting),
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(activeProgress = progress) }
-                    }
+                    onProgress = ::reportBgProgress
                 )
                 val elapsed = System.currentTimeMillis() - started
                 historyDao.insert(
@@ -1073,6 +1167,15 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
                 refreshCacheSize()
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.result_convert_title),
+                    body = ctx.getString(
+                        R.string.notif_done_compress_body,
+                        outputFile.name,
+                        FormatUtils.formatBytes(outputFile.length())
+                    )
+                )
                 _uiState.update {
                     it.copy(
                         activeProgress = null,
@@ -1089,9 +1192,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (_: CancellationException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 _uiState.update { it.copy(activeProgress = null) }
                 _events.tryEmit(UiEvent.ShowMessage(ctx.getString(R.string.msg_cancelled)))
             } catch (pe: ArchivePasswordRequiredException) {
+                ArchiveBackgroundCoordinator.stopOperation(ctx)
                 if (pe.wrongPassword) activeArchivePassword = null
                 pendingPasswordAction = PendingPasswordAction.Convert(targetFormat, targetPassword)
                 _uiState.update {
@@ -1104,15 +1209,18 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(activeProgress = null) }
-                _events.tryEmit(
-                    UiEvent.ShowMessage(
-                        ctx.getString(
-                            R.string.msg_error_generic,
-                            e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
-                        )
-                    )
+                val errMsg = ctx.getString(
+                    R.string.msg_error_generic,
+                    e.localizedMessage ?: ctx.getString(R.string.msg_compress_failed)
                 )
+                ArchiveBackgroundCoordinator.completeOperation(
+                    context = ctx,
+                    title = ctx.getString(R.string.notif_done_error_title),
+                    body = errMsg,
+                    isError = true
+                )
+                _uiState.update { it.copy(activeProgress = null) }
+                _events.tryEmit(UiEvent.ShowMessage(errMsg))
             }
         }
     }

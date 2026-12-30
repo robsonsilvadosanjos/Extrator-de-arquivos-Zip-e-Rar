@@ -25,10 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -80,7 +83,9 @@ fun FormatsScreen(
     onCreateWithFormat: (ArchiveFormat) -> Unit,
     onShareApp: () -> Unit,
     onSendFeedback: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    notificationsEnabled: Boolean = true,
+    onEnableNotifications: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -346,6 +351,69 @@ fun FormatsScreen(
                                         modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
                                     ) {
                                         Text(stringResource(labelRes), maxLines = 1)
+                                    }
+                                }
+                            }
+
+                            val notifAccent = if (notificationsEnabled) greenAccent else orangeAccent
+                            val notifShape = RoundedCornerShape(14.dp)
+                            Surface(
+                                shape = notifShape,
+                                color = notifAccent.copy(alpha = 0.08f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_notifications_row")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (notificationsEnabled) {
+                                            Icons.Outlined.NotificationsActive
+                                        } else {
+                                            Icons.Outlined.NotificationsOff
+                                        },
+                                        contentDescription = null,
+                                        tint = notifAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.notif_enable_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (notificationsEnabled) R.string.notif_status_enabled
+                                                else R.string.notif_status_disabled
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (notificationsEnabled) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = stringResource(R.string.notif_status_enabled),
+                                            tint = greenAccent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else {
+                                        FilledTonalButton(
+                                            onClick = onEnableNotifications,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.testTag("settings_enable_notifications_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.notif_action_enable),
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }

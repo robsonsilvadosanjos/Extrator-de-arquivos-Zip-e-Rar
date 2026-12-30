@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.ArchiveBackgroundCoordinator
 import com.example.ui.components.ArchivePasswordDialog
 import com.example.ui.components.ConvertArchiveDialog
 import com.example.ui.components.ExtractorBrandEmblem
@@ -137,6 +141,12 @@ class MainActivity : ComponentActivity() {
                 ZipRarExtractorApp(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshNotificationsStatus()
+        ArchiveBackgroundCoordinator.dismissCompletionNotification(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -231,12 +241,70 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         }
     }
 
+    val notificationPrefs = remember(context) {
+        context.getSharedPreferences("zip_rar_ui_prefs", Context.MODE_PRIVATE)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshNotificationsStatus()
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                context.getString(
+                    if (granted) R.string.notif_permission_granted
+                    else R.string.notif_permission_denied
+                )
+            )
+        }
+    }
+
+    fun requestOrOpenNotificationSettings() {
+        val needsRuntimeGrant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ArchiveBackgroundCoordinator.hasRuntimePostNotificationsGrant(context)
+        val promptedOnce = notificationPrefs.getBoolean("notif_prompted_once", false)
+        val activity = context as? Activity
+        val showRationale = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+
+        if (needsRuntimeGrant && (!promptedOnce || showRationale)) {
+            notificationPrefs.edit().putBoolean("notif_prompted_once", true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            val settingsIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+            }
+            val launched = runCatching { context.startActivity(settingsIntent) }.isSuccess
+            if (!launched) {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+                runCatching { context.startActivity(fallback) }
+            }
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is UiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.text)
                 is UiEvent.RequestExtractDestination -> pickExtractDestLauncher.launch(null)
                 is UiEvent.RequestSplitZipDestination -> pickSplitZipDestLauncher.launch(null)
+                is UiEvent.RequestNotificationPermissionIfNeeded -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !ArchiveBackgroundCoordinator.hasRuntimePostNotificationsGrant(context) &&
+                        !notificationPrefs.getBoolean("notif_prompted_once", false)
+                    ) {
+                        notificationPrefs.edit().putBoolean("notif_prompted_once", true).apply()
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 is UiEvent.ShareFiles -> {
                     val ok = FormatUtils.shareFiles(context, event.files, event.title)
                     if (!ok) {
@@ -257,7 +325,9 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
     uiState.activeProgress?.let { progress ->
         OperationProgressDialog(
             progress = progress,
-            onCancel = viewModel::cancelActiveOperation
+            onCancel = viewModel::cancelActiveOperation,
+            notificationsEnabled = uiState.notificationsEnabled,
+            onEnableNotifications = ::requestOrOpenNotificationSettings
         )
     }
 
@@ -424,6 +494,8 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                             onCreateWithFormat = viewModel::openCreateWithFormat,
                             onShareApp = { FormatUtils.shareApp(context) },
                             onSendFeedback = { FormatUtils.sendFeedback(context) },
+                            notificationsEnabled = uiState.notificationsEnabled,
+                            onEnableNotifications = ::requestOrOpenNotificationSettings,
                             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                         )
                     }

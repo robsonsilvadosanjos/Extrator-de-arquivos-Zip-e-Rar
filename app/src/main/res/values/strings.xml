@@ -233,4 +233,20 @@
     <string name="home_cache_clear">Limpar cache (%1$s)</string>
     <string name="msg_cache_cleared">Cache limpo: %1$s liberados.</string>
     <string name="msg_cache_already_clean">O cache já está vazio.</string>
+
+    <!-- Background Notifications -->
+    <string name="notif_channel_progress_name">Progresso de arquivos</string>
+    <string name="notif_channel_progress_desc">Mostra o andamento da compactação e extração em segundo plano.</string>
+    <string name="notif_channel_result_name">Conclusão de tarefas</string>
+    <string name="notif_channel_result_desc">Avisa quando uma compactação ou extração terminar em segundo plano.</string>
+    <string name="notif_done_extract_body">Extração concluída: %1$s (%2$d itens).</string>
+    <string name="notif_done_compress_body">Pacote criado: %1$s (%2$s).</string>
+    <string name="notif_done_error_title">Falha na operação</string>
+    <string name="notif_enable_title">Notificações em segundo plano</string>
+    <string name="notif_status_enabled">Ativadas para compactação e extração</string>
+    <string name="notif_status_disabled">Toque para liberar avisos em 2º plano</string>
+    <string name="notif_action_enable">Ativar</string>
+    <string name="notif_permission_granted">Notificações liberadas para operações em segundo plano.</string>
+    <string name="notif_permission_denied">Sem permissão de notificação. Você pode ativar nas configurações do app.</string>
+    <string name="notif_progress_banner_cta">Liberar notificação em 2º plano</string>
 </resources>
