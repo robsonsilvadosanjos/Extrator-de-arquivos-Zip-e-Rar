@@ -164,8 +164,12 @@ object ArchiveBackgroundCoordinator {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
         val notification = buildProgressNotification(context)
-        runCatching {
-            NotificationManagerCompat.from(context).notify(PROGRESS_NOTIFICATION_ID, notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching {
+                NotificationManagerCompat.from(context).notify(PROGRESS_NOTIFICATION_ID, notification)
+            }
         }
     }
 
@@ -201,8 +205,12 @@ object ArchiveBackgroundCoordinator {
             .setContentIntent(contentPendingIntent)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(RESULT_NOTIFICATION_ID, notification)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching {
+                NotificationManagerCompat.from(context).notify(RESULT_NOTIFICATION_ID, notification)
+            }
         }
     }
 

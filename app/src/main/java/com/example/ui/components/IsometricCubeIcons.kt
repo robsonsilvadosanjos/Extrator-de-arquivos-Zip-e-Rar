@@ -257,7 +257,10 @@ fun IsometricCubeOperationIcon(
                 }
                 drawPath(folder, color = color, style = thinStroke)
             }
-            else -> Unit
+            CubeOperationIconType.ARCHIVE_MEDIA,
+            CubeOperationIconType.SUPPORTED_FORMATS,
+            CubeOperationIconType.COMPRESSION_STUDIO,
+            CubeOperationIconType.SETTINGS -> Unit
         }
     }
 }

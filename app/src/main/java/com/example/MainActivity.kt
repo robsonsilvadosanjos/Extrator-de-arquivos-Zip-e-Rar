@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -149,6 +151,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -221,7 +224,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         viewModel.refreshNotificationsStatus()
         scope.launch {
             snackbarHostState.showSnackbar(
-                context.getString(
+                resources.getString(
                     if (granted) R.string.notif_permission_granted
                     else R.string.notif_permission_denied
                 )
@@ -278,13 +281,13 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                 is UiEvent.ShareFiles -> {
                     val ok = FormatUtils.shareFiles(context, event.files, event.title)
                     if (!ok) {
-                        snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app))
+                        snackbarHostState.showSnackbar(resources.getString(R.string.msg_no_share_app))
                     }
                 }
                 is UiEvent.OpenFileWith -> {
                     val ok = FormatUtils.openFileWith(context, event.file)
                     if (!ok) {
-                        snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app))
+                        snackbarHostState.showSnackbar(resources.getString(R.string.msg_no_share_app))
                     }
                 }
             }
@@ -307,9 +310,9 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
             onDismiss = viewModel::dismissResult,
             onShare = {
                 val title = if (result.isExtraction) {
-                    context.getString(R.string.result_share_extracted)
+                    resources.getString(R.string.result_share_extracted)
                 } else {
-                    context.getString(R.string.result_share_archive)
+                    resources.getString(R.string.result_share_archive)
                 }
                 val ok = FormatUtils.shareFiles(context, result.shareableFiles, title)
                 if (!ok) {
@@ -353,12 +356,12 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
             onDismiss = viewModel::dismissFilePreview,
             onOpenWith = { file ->
                 if (!FormatUtils.openFileWith(context, file)) {
-                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app)) }
+                    scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.msg_no_share_app)) }
                 }
             },
             onShare = { file ->
-                if (!FormatUtils.shareFiles(context, listOf(file), context.getString(R.string.inspector_share))) {
-                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.msg_no_share_app)) }
+                if (!FormatUtils.shareFiles(context, listOf(file), resources.getString(R.string.inspector_share))) {
+                    scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.msg_no_share_app)) }
                 }
             }
         )
@@ -368,8 +371,9 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
         if (uiState.inspectorState !is InspectorUiState.Closed) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = Color.Transparent
-            ) { _ ->
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0)
+            ) { innerPadding ->
                 ArchiveInspectorScreen(
                     state = uiState.inspectorState,
                     onBack = viewModel::closeInspector,
@@ -396,7 +400,8 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                     onConvertClick = viewModel::openConvertDialog,
                     onPickAnother = {
                         openArchiveLauncher.launch(null)
-                    }
+                    },
+                    modifier = Modifier.padding(innerPadding)
                 )
             }
         } else {
@@ -483,10 +488,15 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                 val useNavRail = maxWidth >= 840.dp
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
-                    containerColor = Color.Transparent
-                ) { _ ->
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                ) { innerPadding ->
                     if (useNavRail) {
-                        Row(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
                             AppNavigationRail(
                                 activeTab = uiState.activeTab,
                                 onSelectTab = viewModel::selectTab
@@ -496,7 +506,11 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                             }
                         }
                     } else {
-                        mainContent(Modifier.fillMaxSize())
+                        mainContent(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        )
                     }
                 }
             }
