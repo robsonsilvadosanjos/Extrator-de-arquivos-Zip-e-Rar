@@ -24,9 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,13 +63,14 @@ import com.example.util.FormatUtils
 fun HomeScreen(
     recentHistory: List<ArchiveHistoryEntity>,
     cacheSizeBytes: Long,
-    onOpenMenuClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     onUnpackDownloadsClick: () -> Unit,
     onUnpackOtherFolderClick: () -> Unit,
     onArchiveFilesClick: () -> Unit,
     onArchiveFoldersClick: () -> Unit,
     onArchiveMediaClick: () -> Unit,
     onFormatsClick: () -> Unit,
+    onCreateStudioClick: () -> Unit,
     onHistoryItemClick: (ArchiveHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Long) -> Unit,
     onClearHistory: () -> Unit,
@@ -99,7 +98,8 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 700.dp),
+                .widthIn(max = 700.dp)
+                .testTag("home_lazy_column"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -110,27 +110,15 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .glassSurface(shape = headerShape, emphasized = false)
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onOpenMenuClick,
-                        modifier = Modifier.testTag("home_menu_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Menu,
-                            contentDescription = stringResource(R.string.cd_open_menu),
-                            tint = greenAccent,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
                     ExtractorBrandEmblem(
                         color = greenAccent,
                         cutoutColor = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
-                        size = 30.dp
+                        size = 32.dp
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         text = stringResource(R.string.home_header_title),
                         style = MaterialTheme.typography.titleMedium,
@@ -138,9 +126,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp)
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -200,72 +186,48 @@ fun HomeScreen(
                 )
             }
 
-            // Compact Utility Row: Photo Picker shortcut + Supported Formats count
+            // 5. Orange Outlined Card — Fotos e Vídeos
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val chipShape = RoundedCornerShape(14.dp)
-                    Surface(
-                        onClick = onArchiveMediaClick,
-                        shape = chipShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .glassSurface(shape = chipShape, accent = orangeAccent)
-                            .testTag("home_quick_media_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PhotoLibrary,
-                                contentDescription = null,
-                                tint = orangeAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.home_quick_media),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = orangeAccent,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                OperationOutlineCard(
+                    label = stringResource(R.string.home_quick_media),
+                    accentColor = orangeAccent,
+                    iconType = CubeOperationIconType.ARCHIVE_MEDIA,
+                    onClick = onArchiveMediaClick,
+                    modifier = Modifier.testTag("home_quick_media_card")
+                )
+            }
 
-                    Surface(
-                        onClick = onFormatsClick,
-                        shape = chipShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .glassSurface(shape = chipShape, accent = greenAccent)
-                            .testTag("home_see_all_formats_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_supported_formats_count, ArchiveFormat.entries.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = greenAccent,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+            // 6. Green Outlined Card — Central de Formatos
+            item {
+                OperationOutlineCard(
+                    label = stringResource(R.string.formats_title),
+                    accentColor = greenAccent,
+                    iconType = CubeOperationIconType.SUPPORTED_FORMATS,
+                    onClick = onFormatsClick,
+                    modifier = Modifier.testTag("home_see_all_formats_button")
+                )
+            }
+
+            // 7. Orange Outlined Card — Estúdio de Compactação (above Configurações)
+            item {
+                OperationOutlineCard(
+                    label = stringResource(R.string.create_title),
+                    accentColor = orangeAccent,
+                    iconType = CubeOperationIconType.COMPRESSION_STUDIO,
+                    onClick = onCreateStudioClick,
+                    modifier = Modifier.testTag("home_create_studio_card")
+                )
+            }
+
+            // 8. Green Outlined Card — Configurações (above Atividade recente)
+            item {
+                OperationOutlineCard(
+                    label = stringResource(R.string.nav_settings),
+                    accentColor = greenAccent,
+                    iconType = CubeOperationIconType.SETTINGS,
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("home_settings_button")
+                )
             }
 
             // Recent Activity Section

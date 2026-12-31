@@ -3,12 +3,19 @@
     <string name="home_header_title">Extrator de arquivos Zip e Rar</string>
     <string name="app_tagline">Estúdio de Compactação</string>
 
-    <!-- Navigation & Drawer -->
+    <!-- Navigation & Settings -->
     <string name="nav_home">Operações</string>
     <string name="nav_create">Compactar</string>
     <string name="nav_formats">Formatos</string>
+    <string name="nav_settings">Configurações</string>
     <string name="cd_open_menu">Abrir menu</string>
     <string name="drawer_subtitle">Compactador e extrator rápido</string>
+    <string name="settings_title">Configurações</string>
+    <string name="settings_subtitle">Atalhos, aparência, notificações e informações do aplicativo.</string>
+    <string name="settings_section_shortcuts">Atalhos</string>
+    <string name="settings_section_preferences">Preferências</string>
+    <string name="settings_section_about">Compartilhar e Sobre</string>
+    <string name="home_settings_subtitle">Atalhos, tema, notificações e sobre o app</string>
 
     <!-- Home Operations (Reference UI) -->
     <string name="home_select_operation">selecione uma nova operação</string>

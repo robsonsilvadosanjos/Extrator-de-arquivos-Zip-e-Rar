@@ -1,11 +1,13 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,34 +22,49 @@ class DrawerMenuRobolectricTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun hamburgerMenu_displaysAllItemsInCards_andActionsWork() {
-        // Open the hamburger ("três tracinhos") menu
-        composeRule.onNodeWithTag("home_menu_button").performClick()
+    fun settingsButton_displaysAllMovedOptions_andActionsWork() {
+        // Hamburger ("três tracinhos") menu was removed from top bar
+        composeRule.onNodeWithTag("home_menu_button").assertDoesNotExist()
+
+        // Verify Estúdio de Compactação card is displayed on HomeScreen above Configurações
+        composeRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasTestTag("home_create_studio_card"))
+        composeRule.onNodeWithTag("home_create_studio_card").assertIsDisplayed()
+
+        // Scroll to the Settings button above Atividade recente and open it
+        composeRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasTestTag("home_settings_button"))
+        composeRule.onNodeWithTag("home_settings_button").performClick()
         composeRule.waitForIdle()
 
-        // Verify the 5 menu card entries are displayed
+        // Compactar, Operações, Formatos and top identity card were removed from SettingsScreen
+        composeRule.onNodeWithTag("settings_nav_create").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_nav_home").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_nav_formats").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Atalhos, aparência, notificações e informações do aplicativo.")
+            .let { nodes -> assert(nodes.fetchSemanticsNodes().isEmpty()) }
+
+        // Verify remaining options are displayed inside SettingsScreen
         listOf(
-            "drawer_home",
-            "drawer_create",
-            "drawer_formats",
-            "drawer_theme_toggle",
-            "drawer_share_app"
+            "settings_theme_toggle",
+            "settings_notifications_row",
+            "settings_share_app"
         ).forEach { tag ->
-            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_lazy_column")
+                .performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
         }
 
-        // Verify "Enviar comentário" item was removed
-        composeRule.onNodeWithTag("drawer_feedback").assertDoesNotExist()
-        composeRule.onNodeWithText("Enviar comentário").assertDoesNotExist()
-
         // Verify theme toggle card updates its badge label
-        composeRule.onNodeWithTag("drawer_theme_toggle").performClick()
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(hasTestTag("settings_theme_toggle"))
+        composeRule.onNodeWithTag("settings_theme_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Sistema").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Sistema").onFirst().assertIsDisplayed()
 
-        // Verify navigating via a menu card works
-        composeRule.onNodeWithTag("drawer_formats").performClick()
+        // Verify returning to HomeScreen via back button works
+        composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("formats_back_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_lazy_column").assertIsDisplayed()
     }
 }

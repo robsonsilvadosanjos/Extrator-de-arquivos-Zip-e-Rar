@@ -39,7 +39,8 @@ import kotlinx.coroutines.launch
 enum class AppTab(val route: String) {
     HOME("home"),
     CREATE("create"),
-    FORMATS("formats")
+    FORMATS("formats"),
+    SETTINGS("settings")
 }
 
 enum class InspectorEntryFilter {
@@ -196,8 +197,10 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
-        if (tab == AppTab.HOME) {
-            refreshCacheSize()
+        when (tab) {
+            AppTab.HOME -> refreshCacheSize()
+            AppTab.SETTINGS -> refreshNotificationsStatus()
+            else -> Unit
         }
     }
 

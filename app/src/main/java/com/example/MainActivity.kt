@@ -11,7 +11,6 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,72 +21,45 @@ import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddBox
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AddBox
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.service.ArchiveBackgroundCoordinator
 import com.example.ui.components.ArchivePasswordDialog
 import com.example.ui.components.ConvertArchiveDialog
-import com.example.ui.components.ExtractorBrandEmblem
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.IntegrityReportDialog
 import com.example.ui.components.OperationProgressDialog
@@ -96,11 +68,10 @@ import com.example.ui.screens.ArchiveInspectorScreen
 import com.example.ui.screens.CreateArchiveScreen
 import com.example.ui.screens.FormatsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.FrostedGlassBackdrop
-import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ZipRarExtractorTheme
 import com.example.ui.theme.glassBarBrush
-import com.example.ui.theme.glassSurface
 import com.example.ui.viewmodel.AppTab
 import com.example.ui.viewmodel.ArchiveViewModel
 import com.example.ui.viewmodel.InspectorUiState
@@ -181,7 +152,6 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     // SAF Launchers (Zero-permission, Play Policy compliant)
@@ -441,7 +411,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                         AppTab.HOME -> HomeScreen(
                             recentHistory = recentHistory,
                             cacheSizeBytes = uiState.cacheSizeBytes,
-                            onOpenMenuClick = { scope.launch { drawerState.open() } },
+                            onSettingsClick = { viewModel.selectTab(AppTab.SETTINGS) },
                             onUnpackDownloadsClick = { openArchiveLauncher.launch(DOWNLOADS_INITIAL_URI) },
                             onUnpackOtherFolderClick = { openArchiveLauncher.launch(null) },
                             onArchiveFilesClick = { pickSourceFilesLauncher.launch(arrayOf("*/*")) },
@@ -452,6 +422,7 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                                 )
                             },
                             onFormatsClick = { viewModel.selectTab(AppTab.FORMATS) },
+                            onCreateStudioClick = { viewModel.selectTab(AppTab.CREATE) },
                             onHistoryItemClick = viewModel::openHistoryItem,
                             onDeleteHistoryItem = viewModel::deleteHistoryItem,
                             onClearHistory = viewModel::clearHistory,
@@ -488,274 +459,47 @@ private fun ZipRarExtractorApp(viewModel: ArchiveViewModel) {
                         )
 
                         AppTab.FORMATS -> FormatsScreen(
+                            onBack = { viewModel.selectTab(AppTab.HOME) },
+                            onCreateWithFormat = viewModel::openCreateWithFormat,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        )
+
+                        AppTab.SETTINGS -> SettingsScreen(
                             themeMode = uiState.themeMode,
+                            notificationsEnabled = uiState.notificationsEnabled,
                             onBack = { viewModel.selectTab(AppTab.HOME) },
                             onSelectThemeMode = viewModel::setThemeMode,
-                            onCreateWithFormat = viewModel::openCreateWithFormat,
+                            onCycleTheme = viewModel::cycleThemeMode,
+                            onEnableNotifications = ::requestOrOpenNotificationSettings,
                             onShareApp = { FormatUtils.shareApp(context) },
                             onSendFeedback = { FormatUtils.sendFeedback(context) },
-                            notificationsEnabled = uiState.notificationsEnabled,
-                            onEnableNotifications = ::requestOrOpenNotificationSettings,
                             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                         )
                     }
                 }
             }
 
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    AppDrawerSheet(
-                        activeTab = uiState.activeTab,
-                        themeMode = uiState.themeMode,
-                        onSelectTab = { tab ->
-                            viewModel.selectTab(tab)
-                            scope.launch { drawerState.close() }
-                        },
-                        onCycleTheme = viewModel::cycleThemeMode,
-                        onShareApp = {
-                            scope.launch { drawerState.close() }
-                            FormatUtils.shareApp(context)
-                        }
-                    )
-                }
-            ) {
-                BackHandler(enabled = drawerState.isOpen) {
-                    scope.launch { drawerState.close() }
-                }
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val useNavRail = maxWidth >= 840.dp
-                    Scaffold(
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                        containerColor = Color.Transparent
-                    ) { _ ->
-                        if (useNavRail) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                AppNavigationRail(
-                                    activeTab = uiState.activeTab,
-                                    onSelectTab = viewModel::selectTab
-                                )
-                                Box(modifier = Modifier.weight(1f)) {
-                                    mainContent(Modifier.fillMaxSize())
-                                }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavRail = maxWidth >= 840.dp
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = Color.Transparent
+                ) { _ ->
+                    if (useNavRail) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            AppNavigationRail(
+                                activeTab = uiState.activeTab,
+                                onSelectTab = viewModel::selectTab
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                mainContent(Modifier.fillMaxSize())
                             }
-                        } else {
-                            mainContent(Modifier.fillMaxSize())
                         }
+                    } else {
+                        mainContent(Modifier.fillMaxSize())
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AppDrawerSheet(
-    activeTab: AppTab,
-    themeMode: ThemeMode,
-    onSelectTab: (AppTab) -> Unit,
-    onCycleTheme: () -> Unit,
-    onShareApp: () -> Unit
-) {
-    val greenAccent = MaterialTheme.colorScheme.primary
-    val orangeAccent = MaterialTheme.colorScheme.secondary
-    val themeLabel = when (themeMode) {
-        ThemeMode.LIGHT -> stringResource(R.string.theme_light)
-        ThemeMode.DARK -> stringResource(R.string.theme_dark)
-        ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
-    }
-
-    val drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-
-    ModalDrawerSheet(
-        modifier = Modifier
-            .widthIn(max = 280.dp)
-            .glassSurface(shape = drawerShape, emphasized = true),
-        drawerContainerColor = Color.Transparent,
-        drawerShape = drawerShape
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                ExtractorBrandEmblem(
-                    color = greenAccent,
-                    cutoutColor = MaterialTheme.colorScheme.surface,
-                    size = 34.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = greenAccent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(vertical = 2.dp)
-            )
-
-            DrawerMenuCard(
-                label = stringResource(R.string.nav_home),
-                icon = if (activeTab == AppTab.HOME) Icons.Rounded.Home else Icons.Outlined.Home,
-                accentColor = greenAccent,
-                selected = activeTab == AppTab.HOME,
-                onClick = { onSelectTab(AppTab.HOME) },
-                modifier = Modifier.testTag("drawer_home")
-            )
-            DrawerMenuCard(
-                label = stringResource(R.string.nav_create),
-                icon = if (activeTab == AppTab.CREATE) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
-                accentColor = orangeAccent,
-                selected = activeTab == AppTab.CREATE,
-                onClick = { onSelectTab(AppTab.CREATE) },
-                modifier = Modifier.testTag("drawer_create")
-            )
-            DrawerMenuCard(
-                label = stringResource(R.string.nav_formats),
-                icon = if (activeTab == AppTab.FORMATS) Icons.Rounded.GridView else Icons.Outlined.GridView,
-                accentColor = greenAccent,
-                selected = activeTab == AppTab.FORMATS,
-                onClick = { onSelectTab(AppTab.FORMATS) },
-                modifier = Modifier.testTag("drawer_formats")
-            )
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(vertical = 2.dp)
-            )
-
-            DrawerMenuCard(
-                label = stringResource(R.string.drawer_theme_label),
-                trailingBadge = themeLabel,
-                icon = Icons.Outlined.DarkMode,
-                accentColor = MaterialTheme.colorScheme.primary,
-                selected = false,
-                onClick = onCycleTheme,
-                modifier = Modifier.testTag("drawer_theme_toggle")
-            )
-            DrawerMenuCard(
-                label = stringResource(R.string.about_share_app),
-                icon = Icons.Outlined.Share,
-                accentColor = orangeAccent,
-                selected = false,
-                onClick = onShareApp,
-                modifier = Modifier.testTag("drawer_share_app")
-            )
-        }
-    }
-}
-
-@Composable
-private fun DrawerMenuCard(
-    label: String,
-    icon: ImageVector,
-    accentColor: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    trailingBadge: String? = null
-) {
-    val cardShape = RoundedCornerShape(14.dp)
-
-    Surface(
-        onClick = onClick,
-        shape = cardShape,
-        color = Color.Transparent,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .glassSurface(
-                shape = cardShape,
-                accent = if (selected) accentColor else null,
-                emphasized = selected
-            )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(22.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(accentColor)
-                )
-                Spacer(Modifier.width(7.dp))
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accentColor.copy(alpha = if (selected) 0.22f else 0.12f))
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (trailingBadge != null) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = accentColor.copy(alpha = 0.12f)
-                ) {
-                    Text(
-                        text = trailingBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accentColor,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
@@ -806,6 +550,18 @@ private fun AppNavigationRail(
             },
             label = { Text(stringResource(R.string.nav_formats)) },
             modifier = Modifier.testTag("rail_formats")
+        )
+        NavigationRailItem(
+            selected = activeTab == AppTab.SETTINGS,
+            onClick = { onSelectTab(AppTab.SETTINGS) },
+            icon = {
+                Icon(
+                    imageVector = if (activeTab == AppTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                    contentDescription = stringResource(R.string.nav_settings)
+                )
+            },
+            label = { Text(stringResource(R.string.nav_settings)) },
+            modifier = Modifier.testTag("rail_settings")
         )
     }
 }
